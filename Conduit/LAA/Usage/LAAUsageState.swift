@@ -324,7 +324,6 @@ struct LAAUsageGroup: Identifiable {
             "provider.opencode-go": "https://opencode.ai/console",
             "provider.claude": "https://claude.ai/settings/usage",
             "provider.opengateway": "https://opengateway.ai/billing",
-            "provider.deepinfra": "https://deepinfra.com/dash/billing",
             "provider.refuseless": "https://refuseless.com/console/billing",
             "provider.claude-api": "https://platform.claude.com/settings/billing",
         ]
@@ -338,8 +337,6 @@ struct LAAUsageGroup: Identifiable {
             return URL(string: "https://platform.claude.com/settings/billing")
         case "provider.opengateway.balance":
             return URL(string: "https://opengateway.ai/billing")
-        case "provider.deepinfra.balance":
-            return URL(string: "https://deepinfra.com/dash/billing")
         case "provider.refuseless.balance":
             return URL(string: "https://refuseless.com/console/billing")
         default:

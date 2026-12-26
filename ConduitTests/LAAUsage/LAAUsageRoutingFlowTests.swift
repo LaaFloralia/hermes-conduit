@@ -133,112 +133,108 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(LAAUsageRoutingModel.visibleUltraSeats(items: withSeat3, priority: priority), [1, 2, 3])
     }
 
-    func testRoutingPipelineBuildsFiveSingleRoleNodesWithSingleFocalSurface() throws {
-        let priority = LAAUsagePriority(preferred: "ultra", accounts: ["ultra", "sub4"], excluded: ["ultra2"])
+    private func codexRow(weekly: Double) -> [String: Any] {
+        var row = claudeRow(fiveHour: 100, weekly: weekly)
+        row["id"] = "provider.codex.quota"
+        row["label"] = "Codex"
+        return row
+    }
+
+    private let priority = LAAUsagePriority(preferred: "ultra", accounts: ["ultra", "sub4"], excluded: ["ultra2"])
+
+    func testDiamondHasFourSingleRoleNodesWithTheirMarks() throws {
         let items = try decode([
             googleRow("ultra", active: true, fiveHour: 82, weekly: 74),
-            googleRow("sub4", active: false, fiveHour: 100, weekly: 96),
-            googleRow("ultra2", active: false, fiveHour: 100, weekly: 100),
-            claudeRow(fiveHour: 80, weekly: 49),
+            claudeRow(fiveHour: 80, weekly: 60),
+            codexRow(weekly: 90),
             openGatewayRow(balance: 9.85),
         ])
-
-        let pipeline = LAAUsageRoutingModel.buildPipeline(items: items, priority: priority, now: now)
-        XCTAssertEqual(pipeline.allNodes.map(\.number), ["01", "02", "03", "04", "05"])
-        XCTAssertEqual(pipeline.allNodes.filter(\.isFocal).map(\.id), [.ultra1])
-
-        XCTAssertEqual(pipeline.ultra1.title, "Ultra 1")
-        XCTAssertEqual(pipeline.ultra1.roleTag, "Active")
-        XCTAssertEqual(pipeline.ultra1.metricPrimary, "5h 82%")
-        XCTAssertEqual(pipeline.ultra1.metricSecondary, "7d 74%")
-
-        XCTAssertEqual(pipeline.proSub4.title, "Pro Sub4")
-        XCTAssertEqual(pipeline.proSub4.roleTag, "Overflow")
-        XCTAssertEqual(pipeline.proSub4.metricPrimary, "5h 100%")
-        XCTAssertEqual(pipeline.proSub4.metricSecondary, "7d 96%")
-
-        XCTAssertEqual(pipeline.ultra2.title, "Ultra 2")
-        XCTAssertEqual(pipeline.ultra2.roleTag, "Reserved 0%")
-        XCTAssertEqual(pipeline.ultra2.allocationLabel, "0% Drain")
-        XCTAssertEqual(pipeline.ultra2.tone, .reserved)
-        XCTAssertEqual(pipeline.ultra2.metricPrimary, "5h 100%")
-        XCTAssertEqual(pipeline.ultra2.metricSecondary, "7d 100%")
-
-        XCTAssertEqual(pipeline.claudeMax.title, "Claude Max")
-        XCTAssertEqual(pipeline.claudeMax.roleTag, "Design")
-        XCTAssertEqual(pipeline.claudeMax.metricPrimary, "5h 80%")
-        XCTAssertEqual(pipeline.claudeMax.metricSecondary, "7d 49%")
-
-        XCTAssertEqual(pipeline.zdrDS1214.title, "ZDR DS1214")
-        XCTAssertEqual(pipeline.zdrDS1214.roleTag, "Implementation")
-        XCTAssertEqual(pipeline.zdrDS1214.metricPrimary, "$9.85")
-        XCTAssertEqual(pipeline.zdrDS1214.metricSecondary, "ZDR")
+        let nodes = LAAUsageRoutingModel.buildPipeline(items: items, priority: priority, now: now).allNodes
+        XCTAssertEqual(nodes.map(\.id), LAAUsageRoutingNodeID.allCases)
+        XCTAssertEqual(nodes.map(\.number), ["01", "02", "03", "04"])
+        XCTAssertEqual(nodes.map(\.title), ["Google AI Ultra", "Claude Max", "DS1214", "ChatGPT Pro"])
+        XCTAssertEqual(nodes.map(\.role), ["Primary", "Design", "Build", "Review"])
+        XCTAssertEqual(nodes.map(\.mark), [.active, .active, .active, .active])
+        for node in nodes {
+            if let provider = node.provider {
+                XCTAssertTrue(LAAUsageProviderMark.exists(for: provider), "\(node.title) needs its mark")
+            } else {
+                XCTAssertEqual(node.id, .build)
+            }
+            let copy = [node.title, node.shortTitle, node.role, node.receives, node.handsOff, node.note].joined(separator: " ")
+            for banned in ["Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "→"] {
+                XCTAssertFalse(copy.contains(banned), "\(node.title) must not mention \(banned)")
+            }
+        }
     }
 
-    func testRoutingPipelineShiftsSingleFocalToProSub4WhenSub4CarriesTraffic() throws {
-        let priority = LAAUsagePriority(preferred: "sub4", accounts: ["ultra", "sub4"], excluded: ["ultra2"])
-        let items = try decode([
-            googleRow("ultra", active: false, fiveHour: 4, weekly: 8),
+    func testPrimaryFollowsItsBestRoutableSeat() throws {
+        // One routable seat with room keeps 01 ready.
+        let oneHealthy = try decode([
+            googleRow("ultra", active: false, fiveHour: 1, weekly: 1),
             googleRow("sub4", active: true, fiveHour: 88, weekly: 90),
+        ])
+        XCTAssertEqual(LAAUsageRoutingModel.buildPipeline(items: oneHealthy, priority: priority, now: now).primary.mark, .active)
+
+        // A full seat kept out of routing does not hide that the usable ones are low.
+        let onlyReserved = try decode([
+            googleRow("ultra", active: true, fiveHour: 1, weekly: 1),
+            googleRow("sub4", active: false, fiveHour: 1, weekly: 1),
             googleRow("ultra2", active: false, fiveHour: 100, weekly: 100),
         ])
-
-        let pipeline = LAAUsageRoutingModel.buildPipeline(items: items, priority: priority, now: now)
-        XCTAssertEqual(pipeline.allNodes.filter(\.isFocal).map(\.id), [.proSub4])
-        XCTAssertEqual(pipeline.proSub4.roleTag, "Active")
-        XCTAssertEqual(pipeline.ultra1.tone, .critical)
-        XCTAssertEqual(pipeline.ultra2.roleTag, "Reserved 0%")
-        XCTAssertFalse(pipeline.ultra2.isFocal)
+        let low = LAAUsageRoutingModel.buildPipeline(items: onlyReserved, priority: priority, now: now).primary
+        XCTAssertEqual(low.mark, .attention)
+        XCTAssertEqual(low.stateLabel, "Low")
     }
 
-    func testRoutingPipelineNeverFabricatesZeroWhenFeedMissing() {
-        let priority = LAAUsagePriority(preferred: "ultra", accounts: ["ultra", "sub4"], excluded: ["ultra2"])
+    func testMissingFeedIsUnreadNeverReady() {
         let pipeline = LAAUsageRoutingModel.buildPipeline(items: [], priority: priority, now: now)
-
-        XCTAssertEqual(pipeline.ultra1.metricPrimary, LAAWidgetUsageBuilder.notFetched)
-        XCTAssertEqual(pipeline.proSub4.metricPrimary, LAAWidgetUsageBuilder.notFetched)
-        XCTAssertEqual(pipeline.ultra2.metricPrimary, LAAWidgetUsageBuilder.notFetched)
-        XCTAssertEqual(pipeline.claudeMax.metricPrimary, LAAWidgetUsageBuilder.notFetched)
-        XCTAssertEqual(pipeline.zdrDS1214.metricPrimary, LAAWidgetUsageBuilder.notFetched)
-        XCTAssertEqual(pipeline.ultra2.roleTag, "Reserved 0%")
+        XCTAssertEqual(pipeline.allNodes.map(\.mark), [.unread, .unread, .unread, .unread])
+        XCTAssertEqual(pipeline.allNodes.map(\.stateLabel), ["Unread", "Unread", "Unread", "Unread"])
     }
 
-    func testForkRailOriginatesFromActiveDispatchCardNeverReserve() throws {
-        let priority = LAAUsagePriority(preferred: "ultra", accounts: ["ultra", "sub4"], excluded: ["ultra2"])
-        let u1ActiveItems = try decode([
-            googleRow("ultra", active: true, fiveHour: 80, weekly: 70),
-            googleRow("sub4", active: false, fiveHour: 100, weekly: 95),
-            googleRow("ultra2", active: false, fiveHour: 100, weekly: 100),
-        ])
-        let u1Pipeline = LAAUsageRoutingModel.buildPipeline(items: u1ActiveItems, priority: priority, now: now)
-        XCTAssertEqual(u1Pipeline.activeDispatchSource, .ultra1)
-        XCTAssertEqual(u1Pipeline.specialistSourceCaption, "From 01 Ultra 1")
+    func testDiamondForksFromPrimaryAndMergesIntoReview() {
+        for width in [CGFloat(358), 408, 640] {
+            let plan = LAAUsageRoutingGeometry.plan(width: width)
+            XCTAssertEqual(plan.links.map { [$0.from, $0.to, $0.step] }, [[0, 1, 0], [0, 2, 0], [1, 3, 1], [2, 3, 1]])
+            XCTAssertEqual(plan.tiles[1].midX, plan.tiles[2].midX, accuracy: 0.01)
+            XCTAssertEqual(plan.tiles[0].midY, plan.tiles[3].midY, accuracy: 0.01)
+            XCTAssertEqual(plan.tiles[0].midY, (plan.tiles[1].midY + plan.tiles[2].midY) / 2, accuracy: 0.01)
+            // Both branches share the stem out of 01 and the stem into 04.
+            XCTAssertEqual(plan.links[0].points[0], plan.links[1].points[0])
+            XCTAssertEqual(plan.links[0].points[1], plan.links[1].points[1])
+            XCTAssertEqual(plan.links[2].points[3], plan.links[3].points[3])
+            for link in plan.links {
+                for (a, b) in zip(link.points, link.points.dropFirst()) {
+                    XCTAssertTrue(abs(a.x - b.x) < 0.001 || abs(a.y - b.y) < 0.001, "lines are orthogonal")
+                }
+            }
+            for node in plan.nodes {
+                XCTAssertGreaterThanOrEqual(node.minX, -0.01)
+                XCTAssertLessThanOrEqual(node.maxX, width + 0.01)
+                XCTAssertLessThanOrEqual(node.maxY, plan.height + 0.01)
+            }
+        }
+    }
 
-        // Wide fallback places stem under Ultra 1 (left card), not centre card Pro Sub4 (Iris H1).
-        let wideU1 = LAAOrthogonalForkRail.fallbackFraction(for: .ultra1, wide: true)
-        let wideSub4 = LAAOrthogonalForkRail.fallbackFraction(for: .proSub4, wide: true)
-        XCTAssertLessThan(wideU1, 0.25)
-        XCTAssertGreaterThan(wideSub4, 0.40)
+    func testDiamondPipelineExcludesTemporaryOperationalLabelsAndPreservesFourRoles() throws {
+        let pipeline = LAAUsageRoutingModel.buildPipeline(items: [], priority: nil, now: now)
+        XCTAssertEqual(pipeline.allNodes.map(\.id), [.primary, .design, .build, .review])
+        XCTAssertEqual(pipeline.allNodes.map(\.number), ["01", "02", "03", "04"])
+        XCTAssertEqual(pipeline.primary.title, "Google AI Ultra")
+        XCTAssertEqual(pipeline.design.title, "Claude Max")
+        XCTAssertEqual(pipeline.build.title, "DS1214")
+        XCTAssertEqual(pipeline.review.title, "ChatGPT Pro")
+        XCTAssertEqual(pipeline.allNodes.filter(\.isFocal).map(\.id), [.primary])
+        XCTAssertEqual(pipeline.allNodes.map(\.roleTag), ["Primary", "Design", "Build", "Review"])
 
-        // Measured pixel center takes precedence over fallback and clamps cleanly inside container.
-        XCTAssertEqual(LAAOrthogonalForkRail.resolvedStemX(measured: 88, width: 400, fallbackFraction: 0.23), 88, accuracy: 0.01)
-        XCTAssertEqual(LAAOrthogonalForkRail.resolvedStemX(measured: nil, width: 400, fallbackFraction: 0.23), 92, accuracy: 0.01)
-        XCTAssertEqual(LAAOrthogonalForkRail.resolvedStemX(measured: 2, width: 400, fallbackFraction: 0.23), 12, accuracy: 0.01)
-
-        // When Pro Sub4 carries traffic, activeDispatchSource shifts to .proSub4, never .ultra2.
-        let sub4ActiveItems = try decode([
-            googleRow("ultra", active: false, fiveHour: 5, weekly: 10),
-            googleRow("sub4", active: true, fiveHour: 85, weekly: 90),
-            googleRow("ultra2", active: false, fiveHour: 100, weekly: 100),
-        ])
-        let sub4Pipeline = LAAUsageRoutingModel.buildPipeline(
-            items: sub4ActiveItems,
-            priority: LAAUsagePriority(preferred: "sub4", accounts: ["ultra", "sub4"], excluded: ["ultra2"]),
-            now: now
-        )
-        XCTAssertEqual(sub4Pipeline.activeDispatchSource, .proSub4)
-        XCTAssertEqual(sub4Pipeline.specialistSourceCaption, "From 02 Pro Sub4")
-        XCTAssertFalse(sub4Pipeline.specialistSourceCaption.contains("Ultra 2"))
+        let banned = ["Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra"]
+        for node in pipeline.allNodes {
+            let corpus = [node.title, node.roleTag, node.kicker, node.receivesJa, node.handsOffJa, node.boundaryJa].joined(separator: " ")
+            for token in banned {
+                XCTAssertFalse(corpus.contains(token), "Usage routing flow must not contain \(token) in \(node.id)")
+            }
+        }
     }
 }
 #endif

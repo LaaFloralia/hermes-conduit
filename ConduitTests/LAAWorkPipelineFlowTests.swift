@@ -8,136 +8,109 @@ import XCTest
 
 @MainActor
 final class LAAWorkPipelineFlowTests: XCTestCase {
-    // MARK: - Geometry (iPhone Z-Flow & Shared component.roleFlow H2 Grammar)
+    // MARK: - Geometry
 
-    func testIPhoneZFlowGeometry390And440Widths() {
-        XCTAssertEqual(LAAWorkPipelineGeometry.cardCornerRadius, 8, accuracy: 0.01)
-        XCTAssertEqual(LAAWorkPipelineGeometry.connectorLineWidth, 1.5, accuracy: 0.01)
+    func testIPhoneSerpentineAt390And440Widths() {
+        for width in [CGFloat(358), CGFloat(408)] {
+            XCTAssertEqual(LAAWorkPipelineGeometry.mode(width: width, scale: 1, desktop: false), .serpentine)
+            let plan = LAAWorkPipelineGeometry.plan(width: width, desktop: false)
+            XCTAssertEqual(plan.height, 224, accuracy: 0.01)
 
-        for contentWidth in [CGFloat(358), CGFloat(408)] {
-            let geometry = LAAWorkPipelineGeometry(width: contentWidth, scale: 1, desktop: false)
-            XCTAssertEqual(geometry.mode, .zFlow)
-            XCTAssertEqual(geometry.frames.count, 5)
-            XCTAssertEqual(geometry.connectors.count, 4)
-            XCTAssertEqual(geometry.totalHeight, 216, accuracy: 0.01)
-
-            let intake = geometry.frame(for: .intake)
-            let router = geometry.frame(for: .router)
-            let swarms = geometry.frame(for: .swarms)
-            let veritas = geometry.frame(for: .veritas)
-            let release = geometry.frame(for: .release)
-
-            // Zero horizontal overflow across all five cards.
-            for frame in geometry.frames {
-                XCTAssertGreaterThanOrEqual(frame.minX, 0)
-                XCTAssertLessThanOrEqual(frame.maxX, contentWidth + 0.01)
-                XCTAssertGreaterThanOrEqual(frame.height, 44)
+            let centres: [(CGFloat, CGFloat)] = [
+                (width / 6, 32), (width / 2, 32), (width * 5 / 6, 32), (width * 5 / 6, 152), (width / 2, 152),
+            ]
+            XCTAssertEqual(plan.tiles.count, 5)
+            for (tile, centre) in zip(plan.tiles, centres) {
+                XCTAssertEqual(tile.midX, centre.0, accuracy: 0.01)
+                XCTAssertEqual(tile.midY, centre.1, accuracy: 0.01)
+                XCTAssertEqual(tile.width, 64, accuracy: 0.01)
+                XCTAssertEqual(tile.height, 64, accuracy: 0.01)
             }
-
-            // UI test invariants: 02 (compute) and 04 (reviewer) share a row; 05 sits below 03 (dots).
-            XCTAssertEqual(router.midY, veritas.midY, accuracy: 0.01)
-            XCTAssertEqual(router.midY, swarms.midY, accuracy: 0.01)
-            XCTAssertEqual(router.height, 88, accuracy: 0.01)
-            XCTAssertEqual(intake.height, 48, accuracy: 0.01)
-            XCTAssertEqual(release.height, 48, accuracy: 0.01)
-            XCTAssertGreaterThan(release.minY, swarms.midY)
-
-            // Pairwise non-overlapping cards.
-            for i in 0..<geometry.frames.count {
-                for j in (i + 1)..<geometry.frames.count {
-                    XCTAssertFalse(geometry.frames[i].intersects(geometry.frames[j]),
-                                   "cards \(i) and \(j) must not overlap")
+            for (index, node) in plan.nodes.enumerated() {
+                XCTAssertGreaterThanOrEqual(node.minX, -0.01)
+                XCTAssertLessThanOrEqual(node.maxX, width + 0.01)
+                for other in plan.nodes.dropFirst(index + 1) {
+                    XCTAssertFalse(node.insetBy(dx: 0.01, dy: 0.01).intersects(other), "hit areas must not overlap")
                 }
             }
 
-            // Strictly orthogonal connectors with open arrowheads terminating cleanly at receiving edges.
-            for connector in geometry.connectors {
-                XCTAssertTrue(connector.isOrthogonal)
-                XCTAssertGreaterThan(connector.wingLength, 0)
-                XCTAssertGreaterThan(connector.wingHalfSpread, 0)
+            XCTAssertEqual(plan.links.map(\.step), [0, 1, 2, 3])
+            for link in plan.links where link.from != 2 {
+                let gap = max(plan.tiles[link.from].minX, plan.tiles[link.to].minX)
+                    - min(plan.tiles[link.from].maxX, plan.tiles[link.to].maxX)
+                XCTAssertGreaterThanOrEqual(gap, 50, "the dot needs a visible line to travel")
+                assertEndsUnderTiles(link, plan)
             }
-            let c01 = geometry.connectors[0]
-            XCTAssertEqual(c01.orientation, .vertical)
-            XCTAssertEqual(c01.start.x, router.midX, accuracy: 0.01)
-            XCTAssertEqual(c01.end.x, router.midX, accuracy: 0.01)
-            XCTAssertEqual(c01.start.y, intake.maxY, accuracy: 0.01)
-            XCTAssertEqual(c01.end.y, router.minY, accuracy: 0.01)
-            XCTAssertEqual(c01.arrowTip.y, router.minY - 1, accuracy: 0.01)
 
-            let c12 = geometry.connectors[1]
-            XCTAssertEqual(c12.orientation, .horizontal)
-            XCTAssertEqual(c12.start.y, router.midY, accuracy: 0.01)
-            XCTAssertEqual(c12.end.y, swarms.midY, accuracy: 0.01)
-            XCTAssertEqual(c12.arrowTip.x, swarms.minX - 1, accuracy: 0.01)
+            // 03 to 04 leaves and enters on the right, inside the content width and clear of the words.
+            let turn = plan.links[2]
+            XCTAssertEqual(turn.points.count, 4)
+            XCTAssertEqual(turn.points[1].x, plan.tiles[2].maxX + 16, accuracy: 0.01)
+            XCTAssertEqual(turn.points[2].x, turn.points[1].x, accuracy: 0.01)
+            XCTAssertLessThan(turn.points[1].x, width)
+            XCTAssertGreaterThan(turn.points[1].x, plan.tiles[2].midX + LAAWorkPipelineGeometry.compactTextWidth / 2)
+            assertEndsUnderTiles(turn, plan)
 
-            let c23 = geometry.connectors[2]
-            XCTAssertEqual(c23.orientation, .horizontal)
-            XCTAssertEqual(c23.start.y, swarms.midY, accuracy: 0.01)
-            XCTAssertEqual(c23.end.y, veritas.midY, accuracy: 0.01)
-            XCTAssertEqual(c23.arrowTip.x, veritas.minX - 1, accuracy: 0.01)
-
-            let c34 = geometry.connectors[3]
-            XCTAssertEqual(c34.orientation, .vertical)
-            XCTAssertEqual(c34.start.x, veritas.midX, accuracy: 0.01)
-            XCTAssertEqual(c34.end.x, veritas.midX, accuracy: 0.01)
-            XCTAssertEqual(c34.start.y, veritas.maxY, accuracy: 0.01)
-            XCTAssertEqual(c34.end.y, release.minY, accuracy: 0.01)
-            XCTAssertEqual(c34.arrowTip.y, release.minY - 1, accuracy: 0.01)
+            // 04 to 05 runs right to left.
+            XCTAssertGreaterThan(plan.links[3].points[0].x, plan.links[3].points[1].x)
         }
     }
 
-    // MARK: - Geometry (Mac Catalyst Single Row & Narrow Fallback)
-
-    func testMacSingleRowGeometryAndLaneVerticalInvariant() {
+    func testMacSingleRowAndNarrowFallback() {
         let scale: CGFloat = 1 / 0.77
-        let fullWidth: CGFloat = 1040 * scale
-        let geometry = LAAWorkPipelineGeometry(width: fullWidth, scale: scale, desktop: true)
-
-        XCTAssertEqual(geometry.mode, .singleRow)
-        XCTAssertEqual(geometry.frames.count, 5)
-        XCTAssertEqual(geometry.connectors.count, 4)
-        XCTAssertEqual(geometry.totalHeight, 72 * scale, accuracy: 0.01)
-
-        let router = geometry.frame(for: .router)
-        let swarms = geometry.frame(for: .swarms)
-        let veritas = geometry.frame(for: .veritas)
-        let release = geometry.frame(for: .release)
-
-        // All five cards align on one horizontal rail and never exceed width.
-        for index in 0..<5 {
-            let rect = geometry.frames[index]
-            XCTAssertEqual(rect.minY, 0, accuracy: 0.01)
-            XCTAssertEqual(rect.height, 72 * scale, accuracy: 0.01)
-            if index > 0 {
-                XCTAssertGreaterThan(rect.minX, geometry.frames[index - 1].maxX)
+        for (width, gap) in [(CGFloat(661), CGFloat(68.2)), (1040, 144)] {
+            XCTAssertEqual(LAAWorkPipelineGeometry.mode(width: width * scale, scale: scale, desktop: true), .singleRow)
+            let plan = LAAWorkPipelineGeometry.plan(width: width * scale, scale: scale, desktop: true)
+            XCTAssertEqual(plan.height, 104 * scale, accuracy: 0.01)
+            XCTAssertEqual(Set(plan.tiles.map(\.minY)), [0])
+            for link in plan.links {
+                XCTAssertEqual(plan.tiles[link.to].minX - plan.tiles[link.from].maxX, gap * scale, accuracy: 0.01)
+                assertEndsUnderTiles(link, plan)
             }
         }
-        XCTAssertLessThanOrEqual(release.maxX, fullWidth + 0.01)
-        XCTAssertEqual(router.midY, veritas.midY, accuracy: 0.01)
+        XCTAssertEqual(LAAWorkPipelineGeometry.mode(width: 480 * scale, scale: scale, desktop: true), .singleRow)
+        XCTAssertEqual(LAAWorkPipelineGeometry.mode(width: 470 * scale, scale: scale, desktop: true), .serpentine)
+    }
 
-        // Every horizontal open arrowhead terminates cleanly at the receiving card's leading edge.
-        for (index, connector) in geometry.connectors.enumerated() {
-            XCTAssertTrue(connector.isOrthogonal)
-            XCTAssertEqual(connector.orientation, .horizontal)
-            XCTAssertEqual(connector.arrowTip.x, geometry.frames[index + 1].minX - 1 * scale, accuracy: 0.01)
+    private func assertEndsUnderTiles(_ link: LAAFlowPlan.Link, _ plan: LAAFlowPlan,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        for (point, tile) in [(link.points.first, link.from), (link.points.last, link.to)] {
+            XCTAssertTrue(point.map(plan.tiles[tile].contains) ?? false, "a line must reach under its tile",
+                          file: file, line: line)
         }
-
-        // Card 05 lane buttons sit at height 28*scale with 4*scale bottom inset (minY = 40*scale),
-        // strictly below Card 03 Dots seat midY (36*scale), preserving `xcc.minY > pro.midY`.
-        let laneMinY = release.maxY - (LAAWorkPipelineGeometry.desktopLaneHeight + CGFloat(LAASpace.s4)) * scale
-        XCTAssertGreaterThan(laneMinY, swarms.midY)
-
-        // Minimum Mac window width (~661 visual pt) still fits in one row.
-        let minMac = LAAWorkPipelineGeometry(width: 661 * scale, scale: scale, desktop: true)
-        XCTAssertEqual(minMac.mode, .singleRow)
-        XCTAssertGreaterThanOrEqual(minMac.frame(for: .release).width, 120 * scale)
-
-        // Extremely narrow container falls back cleanly to Z-flow without negative widths.
-        let cramped = LAAWorkPipelineGeometry(width: 360 * scale, scale: scale, desktop: true)
-        XCTAssertEqual(cramped.mode, .zFlow)
-        for frame in cramped.frames {
-            XCTAssertGreaterThan(frame.width, 0)
+        for (a, b) in zip(link.points, link.points.dropFirst()) {
+            XCTAssertTrue(abs(a.x - b.x) < 0.001 || abs(a.y - b.y) < 0.001, "lines are orthogonal",
+                          file: file, line: line)
         }
+    }
+
+    // MARK: - Dot motion
+
+    func testDotTravelsRestsHiddenAndStaggers() throws {
+        XCTAssertNil(LAADotLineMotion.dot(at: 2.2, step: 0), "hidden rest after 2.1s of travel")
+        let middle = try XCTUnwrap(LAADotLineMotion.dot(at: 1.05, step: 0))
+        XCTAssertEqual(middle.progress, 0.5, accuracy: 0.001)
+        XCTAssertEqual(middle.opacity, 1, accuracy: 0.001)
+        let later = try XCTUnwrap(LAADotLineMotion.dot(at: 1.05 + 0.42, step: 1))
+        XCTAssertEqual(later.progress, middle.progress, accuracy: 0.001)
+        let nextCycle = try XCTUnwrap(LAADotLineMotion.dot(at: 1.05 + 2.52, step: 0))
+        XCTAssertEqual(nextCycle.progress, middle.progress, accuracy: 0.001)
+        XCTAssertEqual(LAADotLineMotion.resting.progress, 0.68)
+    }
+
+    func testDotRestsWheneverMotionIsUnwantedOrUnseen() {
+        func animates(onScreen: Bool = true, reduce: Bool = false, lowPower: Bool = false,
+                      phase: ScenePhase = .active, active: Bool = true, tab: Bool = true) -> Bool {
+            LAADotLineMotion.shouldAnimate(isOnScreen: onScreen, reduceMotion: reduce, lowPower: lowPower,
+                                           scenePhase: phase, visibleActive: active, tabActive: tab)
+        }
+        XCTAssertTrue(animates())
+        XCTAssertFalse(animates(onScreen: false))
+        XCTAssertFalse(animates(reduce: true))
+        XCTAssertFalse(animates(lowPower: true))
+        XCTAssertFalse(animates(phase: .inactive))
+        XCTAssertFalse(animates(active: false))
+        XCTAssertFalse(animates(tab: false))
     }
 
     // MARK: - Single Active Teal Focal Priority (H2)
@@ -220,14 +193,14 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         )
     }
 
-    // MARK: - Dynamic Type vertical 5-card stack threshold (Iris HF2)
+    // MARK: - Large text list
 
-    func testFallbackLayoutTriggersAboveXLarge() {
-        XCTAssertFalse(LAAWorkPipelinePresentation.usesFallbackLayout(for: .large))
-        XCTAssertFalse(LAAWorkPipelinePresentation.usesFallbackLayout(for: .xLarge))
-        XCTAssertTrue(LAAWorkPipelinePresentation.usesFallbackLayout(for: .xxLarge))
-        XCTAssertTrue(LAAWorkPipelinePresentation.usesFallbackLayout(for: .xxxLarge))
-        XCTAssertTrue(LAAWorkPipelinePresentation.usesFallbackLayout(for: .accessibility1))
+    func testLargeTextListStartsAboveXLarge() {
+        XCTAssertFalse(LAAFlowMetrics.stacks(.large))
+        XCTAssertFalse(LAAFlowMetrics.stacks(.xLarge))
+        XCTAssertTrue(LAAFlowMetrics.stacks(.xxLarge))
+        XCTAssertTrue(LAAFlowMetrics.stacks(.xxxLarge))
+        XCTAssertTrue(LAAFlowMetrics.stacks(.accessibility1))
         // Vertical large-text stack preserves strict causal stage order 01 -> 05.
         XCTAssertEqual(
             LAAWorkPipelineStage.allCases.map(\.desktopTitle),
@@ -254,7 +227,9 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(waitingMetric.full, "3 Waiting")
         XCTAssertEqual(waitingMetric.narrow, "3 Wait")
         XCTAssertEqual(waitingMetric.tone, .attention)
-        XCTAssertTrue(waitingMetric.tone.showsAttentionSpine)
+        XCTAssertEqual(waitingMetric.mark, .attention)
+        XCTAssertEqual(unloadedNil.mark, .unread)
+        XCTAssertEqual(clearMetric.mark, .idle)
     }
 
     // MARK: - Stage 02: Quota Router
@@ -279,8 +254,8 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
             web: nil
         )
         let failoverMetric = LAAWorkPipelinePresentation.router(compute: failover, now: now)
-        XCTAssertEqual(failoverMetric.full, "Ultra 1 → 2")
-        XCTAssertEqual(failoverMetric.narrow, "U1 → U2")
+        XCTAssertEqual(failoverMetric.full, "Ultra 2")
+        XCTAssertEqual(failoverMetric.narrow, "U2")
         XCTAssertEqual(failoverMetric.tone, .active)
 
         let webRunning = LAAReviewerSnapshot.Compute(
@@ -449,13 +424,18 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         if let snap = LAAWorkBuildEnvFixture.snapshot(named: "parallel-running", now: now) {
             runningPoll.apply(.updated(snap, etag: nil))
         }
-        XCTAssertEqual(LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: runningPoll), .active)
+        let building = LAAWorkPipelinePresentation.release(buildEnvPoll: runningPoll)
+        XCTAssertEqual(building.full, "Building")
+        XCTAssertEqual(building.tone, .active)
+        XCTAssertTrue(building.accessibilityValue.contains("Xcode Cloud"))
 
         var idlePoll = LAAWorkBuildEnvPollState()
         if let snap = LAAWorkBuildEnvFixture.snapshot(named: "idle", now: now) {
             idlePoll.apply(.updated(snap, etag: nil))
         }
-        XCTAssertEqual(LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: idlePoll), .idle)
+        XCTAssertEqual(LAAWorkPipelinePresentation.release(buildEnvPoll: idlePoll).full, "Idle")
+        XCTAssertEqual(LAAWorkPipelinePresentation.release(buildEnvPoll: LAAWorkBuildEnvPollState()).full, "—",
+                       "not read yet is never Idle")
 
         var cappedPoll = LAAWorkBuildEnvPollState()
         if let snap = LAAWorkBuildEnvFixture.snapshot(named: "unavailable", now: now) {
@@ -490,18 +470,119 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         )
         var mixedPoll = LAAWorkBuildEnvPollState()
         mixedPoll.apply(.updated(mixedSnap, etag: nil))
-        XCTAssertEqual(LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: mixedPoll), .attention)
+        let capped = LAAWorkPipelinePresentation.release(buildEnvPoll: mixedPoll)
+        XCTAssertEqual(capped.full, "Capped")
+        XCTAssertEqual(capped.tone, .attention)
 
         var failedPoll = LAAWorkBuildEnvPollState()
         failedPoll.apply(.failed(.unreachable))
-        XCTAssertEqual(LAAWorkPipelinePresentation.releaseTone(buildEnvPoll: failedPoll), .error)
+        let failed = LAAWorkPipelinePresentation.release(buildEnvPoll: failedPoll)
+        XCTAssertEqual(failed.full, "—")
+        XCTAssertEqual(failed.mark, .unread)
+    }
+
+    // MARK: - Swarm summary and live compute
+
+    private func compute(
+        colab accounts: [LAAReviewerSnapshot.Compute.Colab.Account] = [],
+        web: LAAReviewerSnapshot.Compute.Web? = nil
+    ) -> LAAReviewerSnapshot.Compute {
+        .init(schema: "1", google: nil, colab: .init(preferred: nil, fresh: true, accounts: accounts, llm: nil), web: web)
+    }
+
+    private func colab(_ id: String, _ active: Int?, balance: Double? = nil, rate: Double? = nil,
+                       fresh: Bool = true) -> LAAReviewerSnapshot.Compute.Colab.Account {
+        .init(id: id, active: active, limit: 5, balance: balance, rate: rate, fresh: fresh)
+    }
+
+    private func web(_ id: String = "ultra1", running: Int = 0, queued: Int = 0, submits: Int = 0, limited: Bool = false,
+                     fresh: Bool = true) -> LAAReviewerSnapshot.Compute.Web {
+        .init(activeAccount: id, fresh: fresh, accounts: [
+            .init(id: id, running: running, queued: queued, submits24h: submits, lastSubmitAt: nil, lastModel: nil,
+                  limited: limited, fresh: fresh),
+        ])
+    }
+
+    func testLiveColabRunningIdleAndUnread() {
+        let running = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", 2, balance: 1773, rate: 5.4), colab("ultra2", 0, balance: 2236, rate: 0),
+        ])).colab
+        XCTAssertEqual(running.headline.text, "Colab 稼働中 (2 VM稼働)")
+        XCTAssertEqual(running.headline.mark, .active)
+        XCTAssertEqual(running.vmCount, 2)
+        XCTAssertEqual(running.rate, 5.4)
+        XCTAssertEqual(running.balance, 4009)
+        XCTAssertEqual(running.accounts.map(\.usage), ["2/5", "0/5"])
+        XCTAssertEqual(running.accounts.map(\.mark), [.active, .idle])
+
+        let idle = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", 0, balance: 1773, rate: 0), colab("ultra2", 0, balance: 2236, rate: 0),
+        ])).colab
+        XCTAssertEqual(idle.headline.text, "Colab 待機中 (0稼働 · \(LAAWorkLiveCompute.units(4009))残)")
+        XCTAssertEqual(idle.headline.mark, .idle)
+        XCTAssertEqual(idle.vmCount, 0)
+
+        // One unread account does not hide a running one, and never reads as 0.
+        let partlyUnread = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", 1, balance: 1773, rate: 5.4), colab("ultra2", nil, fresh: false),
+        ])).colab
+        XCTAssertEqual(partlyUnread.headline.text, "Colab 稼働中 (1 VM稼働)")
+        XCTAssertEqual(partlyUnread.accounts.last?.usage, "未確認")
+        XCTAssertEqual(partlyUnread.balance, 1773, "totals add read accounts only")
+
+        // Nothing seen running while an account is unread is unread, not idle.
+        let unsure = LAAWorkLiveCompute(compute: compute(colab: [colab("ultra1", 0), colab("ultra2", nil, fresh: false)])).colab
+        XCTAssertEqual(unsure.headline.text, "Colab 未確認")
+        XCTAssertNil(unsure.vmCount)
+        let staleRunning = LAAWorkLiveCompute(compute: compute(colab: [colab("ultra1", 3, fresh: false)])).colab
+        XCTAssertEqual(staleRunning.headline.mark, .unread)
+        XCTAssertEqual(LAAWorkLiveCompute(compute: nil).colab.headline.text, "Colab 未確認")
+    }
+
+    func testLiveWebGeminiFollowsRunningLimitedQueuedIdleUnreadOrder() {
+        func headline(_ source: LAAReviewerSnapshot.Compute.Web?) -> String {
+            LAAWorkLiveCompute(compute: compute(web: source)).web.headline.text
+        }
+        XCTAssertEqual(headline(web(running: 1, queued: 2, limited: true)), "WebGemini 稼働中 (1件実行)")
+        XCTAssertEqual(headline(web(queued: 2, limited: true)), "WebGemini 上限")
+        XCTAssertEqual(headline(web(queued: 2)), "WebGemini 順番待ち (2件)")
+        XCTAssertEqual(headline(web(submits: 5)), "WebGemini 待機中 (24hで5件)")
+        XCTAssertEqual(headline(web(fresh: false)), "WebGemini 未確認")
+        XCTAssertEqual(headline(nil), "WebGemini 未確認")
+        XCTAssertNil(LAAWorkLiveCompute(compute: compute(web: web(fresh: false))).web.runningCount,
+                     "the Bridge sends 0 for a stale source")
+    }
+
+    func testSwarmSummarySplitsDS1214AndNeverShowsUnreadAsZero() throws {
+        let priority = try XCTUnwrap(LAAWorkReviewerFixture.launch(named: "priority"))
+        let summary = LAAWorkSwarmSummary(sessions: priority.sessions, sessionsLoaded: true, dots: 1,
+                                          compute: priority.snapshot.compute)
+        XCTAssertEqual(summary.parts.map(\.text), ["Sessions 1", "Dots 1", "WebGemini 1", "DS1214 1", "Colab 5"])
+        XCTAssertEqual(LAAWorkSwarmSummary.running(priority.sessions).count,
+                       LAAWorkSessionTally(sessions: priority.sessions).running,
+                       "Sessions and DS1214 add up to the stage 03 count")
+
+        let unread = LAAWorkSwarmSummary(sessions: [], sessionsLoaded: false, dots: nil, compute: nil)
+        XCTAssertEqual(unread.parts.map(\.text), ["Sessions —", "Dots —", "WebGemini —", "DS1214 —", "Colab —"])
+        XCTAssertEqual(unread.compactParts.count, 5, "unread sources stay visible")
+
+        let resting = LAAWorkSwarmSummary(sessions: [], sessionsLoaded: true, dots: 0,
+                                          compute: compute(colab: [colab("ultra1", 0)], web: web()))
+        XCTAssertEqual(resting.compactParts.map(\.text), ["WebGemini 0"])
+        XCTAssertFalse(summary.parts.contains { $0.label.contains("Duet") })
+    }
+
+    func testLiveDotsCountIsUnreadWhenNoSeatCouldBeRead() {
+        XCTAssertNil(LAAWorkPipelinePresentation.liveDotsCount(in: nil))
+        XCTAssertEqual(LAAWorkPipelinePresentation.liveDotsCount(in: LAAWorkDotsFixture.snapshot(named: "dual-active", now: Date())), 2)
     }
 
     // MARK: - Stage Metadata
 
     func testStageMetadata() {
         XCTAssertEqual(LAAWorkPipelineStage.allCases.map(\.numeral), ["01", "02", "03", "04", "05"])
-        XCTAssertEqual(LAAWorkPipelineStage.intake.shortTitle, "Intake")
+        XCTAssertEqual(LAAWorkPipelineStage.intake.compactTitle, "Owner")
+        XCTAssertNil(LAAWorkPipelineStage.veritas.icon, "Veritas shows the staff portrait")
         XCTAssertEqual(LAAWorkPipelineStage.release.compactTitle, "Release")
         XCTAssertEqual(LAAWorkPipelineStage.release.desktopTitle, "TestFlight")
         XCTAssertFalse(LAAWorkPipelineStage.release.compactTitle.contains("Live"))

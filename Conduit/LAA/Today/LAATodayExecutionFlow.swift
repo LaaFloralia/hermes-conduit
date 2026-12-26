@@ -3,7 +3,7 @@ import LAAKit
 import SwiftUI
 
 /// Single stage card in Today › Schedule's chronological 1-card-1-role flow strip
-/// (`01 Done -> 02 Now -> 03 Next`). Per Iris design review H3, flow arrows are reserved
+/// (`01 Done`, `02 Now`, `03 Next`). Per Iris design review H3, flow lines are reserved
 /// strictly for real temporal/role hand-offs (Schedule), never totals.
 struct LAATodayFlowStage: Identifiable, Equatable, Sendable {
     enum Tone: Equatable, Sendable {
@@ -248,7 +248,8 @@ enum LAATodayExecutionFlowModel {
     }
 }
 
-/// Compact 3-stage chronological flow strip (`01 Done -> 02 Now -> 03 Next`) for Schedule.
+/// Compact 3-stage chronological flow strip (`01 Done`, `02 Now`, `03 Next`) for Schedule,
+/// joined by dot lines.
 /// Preserves single teal focal surface, `r=8` medium card geometry, >= 12pt unscaled text (Iris H4),
 /// zero shadows/gradients, and switches cleanly to a vertical stack at Accessibility Dynamic Type sizes.
 struct LAATodayExecutionFlowStrip: View {
@@ -262,23 +263,21 @@ struct LAATodayExecutionFlowStrip: View {
     var body: some View {
         Group {
             if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: LAASpace.s8) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(stages.enumerated()), id: \.element.id) { index, stage in
                         if index > 0 {
-                            LAAFlowArrowConnector(axis: .vertical, label: nil)
+                            LAADotLineConnector(axis: .vertical, length: LAAFlowMetrics.stackGap, step: index - 1)
                                 .padding(.leading, LAASpace.s12)
+                                .zIndex(-1)
                         }
                         stageCard(stage)
                     }
                 }
             } else {
-                HStack(alignment: .center, spacing: LAASpace.s4) {
+                HStack(alignment: .center, spacing: 0) {
                     ForEach(Array(stages.enumerated()), id: \.element.id) { index, stage in
                         if index > 0 {
-                            CompactRightArrow()
-                                .stroke(LAAColor.link, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                                .frame(width: 14, height: 10)
-                                .accessibilityHidden(true)
+                            LAADotLineConnector(axis: .horizontal, length: desktop ? 48 : 24, step: index - 1)
                         }
                         stageCard(stage)
                     }
@@ -424,20 +423,6 @@ struct LAATodayExecutionFlowStrip: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "\(stage.number) \(stage.roleLabel)"))
         .accessibilityValue(Text(verbatim: [stage.headline, stage.detail].compactMap { $0 }.joined(separator: ", ")))
-    }
-
-    private struct CompactRightArrow: Shape {
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            let midY = rect.midY
-            let tipX = rect.maxX - 1
-            p.move(to: CGPoint(x: rect.minX, y: midY))
-            p.addLine(to: CGPoint(x: tipX, y: midY))
-            p.move(to: CGPoint(x: tipX - 4, y: midY - 3.5))
-            p.addLine(to: CGPoint(x: tipX, y: midY))
-            p.addLine(to: CGPoint(x: tipX - 4, y: midY + 3.5))
-            return p
-        }
     }
 }
 

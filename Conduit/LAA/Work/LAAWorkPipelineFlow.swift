@@ -7,7 +7,7 @@ import SwiftUI
 // MARK: - Stage model
 
 /// The five single-purpose stages of Hortensia's Work execution pipeline:
-/// `01 Owner Intake` → `02 Quota Router` → `03 Active Swarms` → `04 Veritas Gate` → `05 TestFlight`.
+/// `01 Owner Intake`, `02 Quota Router`, `03 Active Swarms`, `04 Veritas Gate`, `05 TestFlight`.
 enum LAAWorkPipelineStage: Int, CaseIterable, Identifiable, Sendable {
     case intake = 0
     case router = 1
@@ -29,17 +29,7 @@ enum LAAWorkPipelineStage: Int, CaseIterable, Identifiable, Sendable {
 
     var compactTitle: String {
         switch self {
-        case .intake: "Owner Intake"
-        case .router: "Router"
-        case .swarms: "Swarms"
-        case .veritas: "Veritas"
-        case .release: "Release"
-        }
-    }
-
-    var shortTitle: String {
-        switch self {
-        case .intake: "Intake"
+        case .intake: "Owner"
         case .router: "Router"
         case .swarms: "Swarms"
         case .veritas: "Veritas"
@@ -57,20 +47,19 @@ enum LAAWorkPipelineStage: Int, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    var icon: LAAIcon {
+    /// Nil for Veritas, whose tile shows the staff portrait.
+    var icon: LAAIcon? {
         switch self {
         case .intake: .decision
         case .router: .model
         case .swarms: .group
-        case .veritas: .clipboard
+        case .veritas: nil
         case .release: .iphone
         }
     }
 }
 
-/// Visual tone for one pipeline card.
-/// Shape and colour always travel together; non-focal cards sit on `LAAColor.surface`
-/// while the single stage in control now uses the shared `component.roleFlow` teal focal surface.
+/// Tone of one stage's metric. The tile's mark carries the same state as a shape.
 enum LAAWorkPipelineCardTone: Equatable, Sendable {
     case idle
     case active
@@ -85,194 +74,90 @@ enum LAAWorkPipelineCardTone: Equatable, Sendable {
         case .error: LAAColor.end
         }
     }
-
-    var showsAttentionSpine: Bool {
-        self == .attention
-    }
 }
 
-// MARK: - Pure orthogonal layout geometry
+// MARK: - Geometry
 
-/// Pure, unit-testable layout engine for the 5-card `component.roleFlow` pipeline.
+/// Where the five stages sit and how their lines run.
 ///
-/// - iPhone (`desktop == false`): 3-tier Z-flow with zero horizontal scroll:
-///   - Tier 1 (`01`): full-width top card (48pt)
-///   - Tier 2 (`02`, `03`, `04`): three equal middle cards (88pt, identical `midY`)
-///   - Tier 3 (`05`): full-width bottom card (48pt, strictly below `03`)
-/// - Mac (`desktop == true`): single full-width row (`01`..`05`, 72pt visual × `scale`),
-///   gracefully falling back to the 3-tier Z-flow if the available width is narrower than
-///   the minimum single-row threshold.
-struct LAAWorkPipelineGeometry: Equatable, Sendable {
+/// - `serpentine` (iPhone): `01 02 03` on the first row, a U-turn on the right, then `04` below
+///   `03` and `05` below `02`.
+/// - `singleRow` (Mac): one row, when a fifth of the width still fits a stage's words.
+enum LAAWorkPipelineGeometry {
     enum Mode: Equatable, Sendable {
-        case zFlow
+        case serpentine
         case singleRow
     }
 
-    enum Orientation: Equatable, Sendable {
-        case horizontal
-        case vertical
+    static let singleRowMinCell: CGFloat = 96
+    /// Words in the right column end before the U-turn beside them.
+    static let compactTextWidth: CGFloat = 88
+    /// How far right of a tile's centre the U-turn runs.
+    private static let turnOffset: CGFloat = LAAFlowMetrics.tile / 2 + LAAFlowMetrics.rowGap
+
+    static func mode(width: CGFloat, scale: CGFloat, desktop: Bool) -> Mode {
+        let cell = width / 5
+        return desktop && !(cell < singleRowMinCell * scale) ? .singleRow : .serpentine
     }
 
-    struct Connector: Equatable, Sendable {
-        let from: LAAWorkPipelineStage
-        let to: LAAWorkPipelineStage
-        let orientation: Orientation
-        let start: CGPoint
-        let end: CGPoint
-        let arrowTip: CGPoint
-        let wingLength: CGFloat
-        let wingHalfSpread: CGFloat
-
-        /// Every connector in both modes is strictly orthogonal (pure horizontal or vertical).
-        var isOrthogonal: Bool {
-            abs(start.x - end.x) < 0.001 || abs(start.y - end.y) < 0.001
+    static func plan(width rawWidth: CGFloat, scale: CGFloat = 1, desktop: Bool) -> LAAFlowPlan {
+        let width = max(0, rawWidth)
+        let top = LAAFlowMetrics.tile / 2 * scale
+        switch mode(width: width, scale: scale, desktop: desktop) {
+        case .singleRow:
+            let cell = width / 5
+            return LAAFlowPlan(
+                width: width,
+                height: LAAFlowMetrics.nodeHeight * scale,
+                cell: cell,
+                centres: (0..<5).map { CGPoint(x: cell * (CGFloat($0) + 0.5), y: top) },
+                scale: scale
+            ) { tiles, overlap in
+                (0..<4).map { straight($0, tiles, overlap) }
+            }
+        case .serpentine:
+            let cell = width / 3
+            let pitch = (LAAFlowMetrics.nodeHeight + LAAFlowMetrics.rowGap) * scale
+            let columns = (0..<3).map { cell * (CGFloat($0) + 0.5) }
+            let turn = min(columns[2] + turnOffset * scale, width - 1)
+            return LAAFlowPlan(
+                width: width,
+                height: pitch + LAAFlowMetrics.nodeHeight * scale,
+                cell: cell,
+                centres: columns.map { CGPoint(x: $0, y: top) }
+                    + [CGPoint(x: columns[2], y: top + pitch), CGPoint(x: columns[1], y: top + pitch)],
+                scale: scale
+            ) { tiles, overlap in
+                let uTurn = LAAFlowPlan.Link(
+                    from: 2,
+                    to: 3,
+                    points: [
+                        CGPoint(x: tiles[2].maxX - overlap, y: tiles[2].midY),
+                        CGPoint(x: turn, y: tiles[2].midY),
+                        CGPoint(x: turn, y: tiles[3].midY),
+                        CGPoint(x: tiles[3].maxX - overlap, y: tiles[3].midY),
+                    ],
+                    step: 2
+                )
+                return [straight(0, tiles, overlap), straight(1, tiles, overlap), uTurn, straight(3, tiles, overlap)]
+            }
         }
     }
 
-    static let compactTierHeight: CGFloat = 48
-    static let compactMiddleHeight: CGFloat = 88
-    static let desktopRowHeight: CGFloat = 72
-    static let desktopMinNormalWidth: CGFloat = 108
-    static let desktopPreferredReleaseWidth: CGFloat = 224
-    static let desktopMinReleaseWidth: CGFloat = 120
-    static let desktopLaneHeight: CGFloat = 28
-    /// Shared `component.roleFlow` corner radius (`r = 8`, matching Usage & Today).
-    static let cardCornerRadius: CGFloat = LAARadius.medium
-    /// Shared `component.roleFlow` forward connector thickness (`1.5pt`, matching Usage & Today).
-    static let connectorLineWidth: CGFloat = LAAStroke.icon
-    static let arrowTipInset: CGFloat = 1
-    static let arrowWingLength: CGFloat = 5
-    static let arrowWingHalfSpread: CGFloat = 4.5
-
-    let mode: Mode
-    let width: CGFloat
-    let totalHeight: CGFloat
-    let frames: [CGRect]
-    let connectors: [Connector]
-
-    func frame(for stage: LAAWorkPipelineStage) -> CGRect {
-        frames[stage.rawValue]
-    }
-
-    init(width: CGFloat, scale: CGFloat = 1, desktop: Bool) {
-        let safeWidth = max(0, width)
-        let safeScale = max(0.5, scale)
-        let gap = CGFloat(LAASpace.s16) * safeScale
-        let tipInset = Self.arrowTipInset * safeScale
-        let wingLen = Self.arrowWingLength * safeScale
-        let wingSpread = Self.arrowWingHalfSpread * safeScale
-
-        let minNormal = Self.desktopMinNormalWidth * safeScale
-        let minRelease = Self.desktopMinReleaseWidth * safeScale
-        let preferredRelease = Self.desktopPreferredReleaseWidth * safeScale
-        let singleRowAvail = safeWidth - 4 * gap
-        let fitsSingleRow = desktop && singleRowAvail >= 4 * minNormal + minRelease
-
-        if fitsSingleRow {
-            let rowH = Self.desktopRowHeight * safeScale
-            let w05 = min(preferredRelease, max(minRelease, singleRowAvail - 4 * minNormal))
-            let wNormal = max(0, (singleRowAvail - w05) / 4)
-
-            var rects: [CGRect] = []
-            rects.reserveCapacity(5)
-            var cursorX: CGFloat = 0
-            for index in 0..<5 {
-                let w = index == 4 ? w05 : wNormal
-                rects.append(CGRect(x: cursorX, y: 0, width: w, height: rowH))
-                cursorX += w + gap
-            }
-
-            var links: [Connector] = []
-            links.reserveCapacity(4)
-            for index in 0..<4 {
-                let lhs = rects[index]
-                let rhs = rects[index + 1]
-                let y = lhs.midY
-                let start = CGPoint(x: lhs.maxX, y: y)
-                let end = CGPoint(x: rhs.minX, y: y)
-                let tip = CGPoint(x: end.x - tipInset, y: y)
-                links.append(Connector(
-                    from: LAAWorkPipelineStage(rawValue: index)!,
-                    to: LAAWorkPipelineStage(rawValue: index + 1)!,
-                    orientation: .horizontal,
-                    start: start,
-                    end: end,
-                    arrowTip: tip,
-                    wingLength: wingLen,
-                    wingHalfSpread: wingSpread
-                ))
-            }
-
-            self.mode = .singleRow
-            self.width = safeWidth
-            self.totalHeight = rowH
-            self.frames = rects
-            self.connectors = links
-        } else {
-            let rowSmall = Self.compactTierHeight * safeScale
-            let rowMid = Self.compactMiddleHeight * safeScale
-            let midWidth = max(0, (safeWidth - 2 * gap) / 3)
-
-            let y0: CGFloat = 0
-            let y1 = rowSmall + gap
-            let y2 = y1 + rowMid + gap
-
-            let r0 = CGRect(x: 0, y: y0, width: safeWidth, height: rowSmall)
-            let r1 = CGRect(x: 0, y: y1, width: midWidth, height: rowMid)
-            let r2 = CGRect(x: midWidth + gap, y: y1, width: midWidth, height: rowMid)
-            let r3 = CGRect(x: 2 * (midWidth + gap), y: y1, width: midWidth, height: rowMid)
-            let r4 = CGRect(x: 0, y: y2, width: safeWidth, height: rowSmall)
-
-            // Straight perpendicular connectors with open arrowheads (zero elbows crossing unrelated cards):
-            // 01 -> 02 drops at card 02's centre x; 02 -> 03 -> 04 runs at middle row midY;
-            // 04 -> 05 drops at card 04's centre x.
-            let c01 = Connector(
-                from: .intake,
-                to: .router,
-                orientation: .vertical,
-                start: CGPoint(x: r1.midX, y: r0.maxY),
-                end: CGPoint(x: r1.midX, y: r1.minY),
-                arrowTip: CGPoint(x: r1.midX, y: r1.minY - tipInset),
-                wingLength: wingLen,
-                wingHalfSpread: wingSpread
-            )
-            let c12 = Connector(
-                from: .router,
-                to: .swarms,
-                orientation: .horizontal,
-                start: CGPoint(x: r1.maxX, y: r1.midY),
-                end: CGPoint(x: r2.minX, y: r2.midY),
-                arrowTip: CGPoint(x: r2.minX - tipInset, y: r2.midY),
-                wingLength: wingLen,
-                wingHalfSpread: wingSpread
-            )
-            let c23 = Connector(
-                from: .swarms,
-                to: .veritas,
-                orientation: .horizontal,
-                start: CGPoint(x: r2.maxX, y: r2.midY),
-                end: CGPoint(x: r3.minX, y: r3.midY),
-                arrowTip: CGPoint(x: r3.minX - tipInset, y: r3.midY),
-                wingLength: wingLen,
-                wingHalfSpread: wingSpread
-            )
-            let c34 = Connector(
-                from: .veritas,
-                to: .release,
-                orientation: .vertical,
-                start: CGPoint(x: r3.midX, y: r3.maxY),
-                end: CGPoint(x: r3.midX, y: r4.minY),
-                arrowTip: CGPoint(x: r3.midX, y: r4.minY - tipInset),
-                wingLength: wingLen,
-                wingHalfSpread: wingSpread
-            )
-
-            self.mode = .zFlow
-            self.width = safeWidth
-            self.totalHeight = y2 + rowSmall
-            self.frames = [r0, r1, r2, r3, r4]
-            self.connectors = [c01, c12, c23, c34]
-        }
+    /// The horizontal line from one stage to the next, in whichever direction the row runs.
+    private static func straight(_ from: Int, _ tiles: [CGRect], _ overlap: CGFloat) -> LAAFlowPlan.Link {
+        let a = tiles[from]
+        let b = tiles[from + 1]
+        let rightward = a.midX < b.midX
+        return LAAFlowPlan.Link(
+            from: from,
+            to: from + 1,
+            points: [
+                CGPoint(x: rightward ? a.maxX - overlap : a.minX + overlap, y: a.midY),
+                CGPoint(x: rightward ? b.minX + overlap : b.maxX - overlap, y: b.midY),
+            ],
+            step: from
+        )
     }
 }
 
@@ -283,19 +168,23 @@ struct LAAWorkPipelineMetric: Equatable, Sendable {
     let narrow: String
     let tone: LAAWorkPipelineCardTone
     let accessibilityValue: String
+
+    static let unread = "—"
+
+    var mark: LAAFlowMark {
+        if full == Self.unread { return .unread }
+        switch tone {
+        case .active: return .active
+        case .idle: return .idle
+        case .attention: return .attention
+        case .error: return .error
+        }
+    }
 }
 
-/// Pure, unit-testable card state and metric derivation for all five pipeline stages.
-/// Card text stays strictly English; Japanese descriptions stay in accessibility values and sheets.
+/// Pure, unit-testable state and metric derivation for all five pipeline stages.
+/// Metric text stays strictly English; Japanese descriptions stay in accessibility values and sheets.
 enum LAAWorkPipelinePresentation {
-    /// Above `.xLarge`, cards 02-04 would overflow vertically in the 3-column Z-flow;
-    /// switch cleanly to a vertical 5-card `r=8` pipeline stack in strict causal order
-    /// (`01 Owner Intake` → `02 Quota Router` → `03 Active Swarms` → `04 Veritas Gate` → `05 TestFlight`)
-    /// with `1.5pt` vertical teal open-arrowhead connectors and the single active teal focal stage (Iris HF2).
-    static func usesFallbackLayout(for typeSize: DynamicTypeSize) -> Bool {
-        typeSize > .xLarge
-    }
-
     /// Deterministic single focal teal stage ("the stage in control now", Iris `component.roleFlow`):
     /// `.swarms` when running sessions/swarms > 0, else `.veritas` when awaiting review > 0,
     /// else `.intake` when waiting owner decisions > 0, else `.router` (orchestrator fallback).
@@ -365,11 +254,7 @@ enum LAAWorkPipelinePresentation {
         let preferred = LAAWorkComputePresentation.effectivePreferred(google)
         let active = LAAWorkComputePresentation.normalizeAccount(google?.active)
 
-        if let preferred, let active, active != preferred {
-            let full = "\(LAAWorkComputePresentation.accountName(preferred)) → \(LAAWorkComputePresentation.arrowTarget(active))"
-            let narrow = "\(LAAWorkComputePresentation.shortAccountName(preferred)) → \(LAAWorkComputePresentation.narrowArrowTarget(active))"
-            return LAAWorkPipelineMetric(full: full, narrow: narrow, tone: .active, accessibilityValue: accessibility)
-        }
+        // During failover this names the seat in use; the sheet and VoiceOver explain the switch.
         if let active {
             return LAAWorkPipelineMetric(
                 full: LAAWorkComputePresentation.accountName(active),
@@ -402,6 +287,14 @@ enum LAAWorkPipelinePresentation {
         guard let snapshot else { return nil }
         let activeStates: Set<LAAWorkDotsSeatState> = [.running, .waiting, .submitting, .busyExternal, .reserved]
         return LAAWorkDotsSeatID.allCases.filter { activeStates.contains(snapshot.seat(for: $0).state) }.count
+    }
+
+    /// Dots seats at work for the one-line summary, or nil when a 0 would only mean "not read".
+    static func liveDotsCount(in snapshot: LAAWorkDotsSnapshot?) -> Int? {
+        guard let snapshot, let active = activeDotsCount(in: snapshot) else { return nil }
+        let unread: Set<LAAWorkDotsSeatState> = [.stale, .unavailable, .unknown]
+        let hasUnread = LAAWorkDotsSeatID.allCases.contains { unread.contains(snapshot.seat(for: $0).state) }
+        return active == 0 && hasUnread ? nil : active
     }
 
     static func swarms(
@@ -458,7 +351,7 @@ enum LAAWorkPipelinePresentation {
     // MARK: 04 Veritas Gate
 
     /// Precedence: needs owner -> verifying -> rework -> snapshot state word.
-    /// Omits `▲` from text because the card state mark already carries the shape.
+    /// Omits `▲` from text because the tile's mark already carries the shape.
     static func veritas(
         snapshot: LAAReviewerSnapshot?,
         tally: LAAWorkReviewerTally,
@@ -552,392 +445,202 @@ enum LAAWorkPipelinePresentation {
         }
         return .idle
     }
-}
 
-// MARK: - SwiftUI Layout & Orthogonal Open-Arrow Connectors
-
-/// Custom `Layout` backed by `LAAWorkPipelineGeometry` so view identity and poll state
-/// never reset across width changes.
-struct LAAWorkPipelineLayout: Layout {
-    let scale: CGFloat
-    let desktop: Bool
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? (desktop ? 960 * scale : 358 * scale)
-        let geometry = LAAWorkPipelineGeometry(width: width, scale: scale, desktop: desktop)
-        return CGSize(width: width, height: geometry.totalHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let geometry = LAAWorkPipelineGeometry(width: bounds.width, scale: scale, desktop: desktop)
-        for index in 0..<min(subviews.count, geometry.frames.count) {
-            let rect = geometry.frames[index]
-            let origin = CGPoint(x: bounds.minX + rect.minX, y: bounds.minY + rect.minY)
-            subviews[index].place(
-                at: origin,
-                anchor: .topLeading,
-                proposal: ProposedViewSize(width: rect.width, height: rect.height)
-            )
+    static func release(buildEnvPoll: LAAWorkBuildEnvPollState) -> LAAWorkPipelineMetric {
+        let tone = releaseTone(buildEnvPoll: buildEnvPoll)
+        let states = buildEnvPoll.snapshot.map { [$0.xcodeCloud.state, $0.grokMacVm.state] } ?? []
+        let word: String
+        switch tone {
+        case .attention: word = states.contains(.stale) ? "Stale" : "Capped"
+        case .active: word = "Building"
+        case .error: word = LAAWorkPipelineMetric.unread
+        case .idle: word = states.isEmpty ? LAAWorkPipelineMetric.unread : "Idle"
         }
-    }
-}
-
-private struct LAAWorkPipelineArrowShape: Shape {
-    let connector: LAAWorkPipelineGeometry.Connector
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        let start = connector.start
-        let tip = connector.arrowTip
-        let w = connector.wingLength
-        let s = connector.wingHalfSpread
-
-        path.move(to: start)
-        path.addLine(to: tip)
-
-        switch connector.orientation {
-        case .horizontal:
-            path.move(to: CGPoint(x: tip.x - w, y: tip.y - s))
-            path.addLine(to: tip)
-            path.addLine(to: CGPoint(x: tip.x - w, y: tip.y + s))
-        case .vertical:
-            path.move(to: CGPoint(x: tip.x - s, y: tip.y - w))
-            path.addLine(to: tip)
-            path.addLine(to: CGPoint(x: tip.x + s, y: tip.y - w))
+        let lanes = LAAWorkBuildEnvLaneID.allCases.map { lane -> String in
+            let display = LAAWorkBuildEnvPresentation.display(laneID: lane, poll: buildEnvPoll)
+            return "\(display.laneName)、\(display.accessibilityValue)"
         }
-        return path
+        return LAAWorkPipelineMetric(
+            full: word,
+            narrow: word,
+            tone: tone,
+            accessibilityValue: lanes.joined(separator: "。")
+        )
     }
 }
 
-/// Non-interactive architectural background drawing the four straight orthogonal forward
-/// connectors as uniform `1.5 * scale` solid teal (`LAAColor.link`) strokes with open arrowheads
-/// (`>` horizontal / `v` vertical), matching Usage & Today's `component.roleFlow` grammar.
-struct LAAWorkPipelineConnectorsView: View {
-    let scale: CGFloat
-    let desktop: Bool
+// MARK: - Swarm summary
 
-    var body: some View {
-        GeometryReader { proxy in
-            let geometry = LAAWorkPipelineGeometry(width: proxy.size.width, scale: scale, desktop: desktop)
-            let lineWidth = LAAWorkPipelineGeometry.connectorLineWidth * scale
-            ZStack(alignment: .topLeading) {
-                ForEach(Array(geometry.connectors.enumerated()), id: \.offset) { _, connector in
-                    LAAWorkPipelineArrowShape(connector: connector)
-                        .stroke(
-                            LAAColor.link,
-                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                        )
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+/// Everything working right now, as one line under the graph. A source that was not read is nil
+/// and shows `—`, never 0.
+struct LAAWorkSwarmSummary: Equatable, Sendable {
+    struct Part: Equatable, Sendable {
+        let label: String
+        let count: Int?
+        var text: String { "\(label) \(count.map(String.init) ?? LAAWorkPipelineMetric.unread)" }
+        var isRunning: Bool { (count ?? 0) > 0 }
+    }
+
+    let parts: [Part]
+
+    init(sessions: [LAAWorkSession], sessionsLoaded: Bool, dots: Int?, compute: LAAReviewerSnapshot.Compute?) {
+        let running = Self.running(sessions)
+        let ds1214 = running.filter(Self.isDS1214).count
+        let live = LAAWorkLiveCompute(compute: compute)
+        parts = [
+            Part(label: "Sessions", count: sessionsLoaded ? running.count - ds1214 : nil),
+            Part(label: "Dots", count: dots),
+            Part(label: "WebGemini", count: live.web.runningCount),
+            Part(label: "DS1214", count: sessionsLoaded ? ds1214 : nil),
+            Part(label: "Colab", count: live.colab.vmCount),
+        ]
+    }
+
+    /// For narrow lines: resting sources give way, except WebGemini.
+    var compactParts: [Part] { parts.filter { $0.count != 0 || $0.label == "WebGemini" } }
+
+    /// The sessions behind the stage 03 count (`LAAWorkSessionTally.running`).
+    static func running(_ sessions: [LAAWorkSession]) -> [LAAWorkSession] {
+        sessions.filter { !$0.isArchived && !$0.needsDecision && ["running", "created"].contains($0.phase) }
+    }
+
+    /// DS1214 is DeepSeek V4.1 Flash. Its id differs by route (`deepseek-v4p1-flash-1214-ultrafast`,
+    /// `DeepSeek-V4.1-Flash-1214`), and OpenGateway serves nothing else.
+    static func isDS1214(_ session: LAAWorkSession) -> Bool {
+        guard let used = session.observed ?? session.requested else { return false }
+        if used.provider?.lowercased() == "pi-opengateway" { return true }
+        let model = (used.model ?? "").lowercased()
+            .replacingOccurrences(of: "v4p1", with: "v4.1")
+            .replacingOccurrences(of: "v4-1", with: "v4.1")
+        return model.contains("deepseek-v4.1-flash")
     }
 }
 
-/// Straight `1.5pt` (`LAAStroke.icon * scale`) vertical `LAAColor.link` open-arrowhead connector (`v`)
-/// separating stacked `r=8` pipeline cards above `.xLarge` Dynamic Type (Iris HF2).
-struct LAAWorkPipelineVerticalConnector: View {
-    private var scale: CGFloat { LAAType.platformScale }
-
-    var body: some View {
-        VerticalArrowShape(scale: scale)
-            .stroke(
-                LAAColor.link,
-                style: StrokeStyle(
-                    lineWidth: LAAWorkPipelineGeometry.connectorLineWidth * scale,
-                    lineCap: .round,
-                    lineJoin: .round
-                )
-            )
-            .frame(width: 14 * scale, height: 16 * scale)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    private struct VerticalArrowShape: Shape {
-        let scale: CGFloat
-
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            let midX = rect.midX
-            let tipY = rect.maxY - LAAWorkPipelineGeometry.arrowTipInset * scale
-            let wingLen = LAAWorkPipelineGeometry.arrowWingLength * scale
-            let wingSpread = LAAWorkPipelineGeometry.arrowWingHalfSpread * scale
-            path.move(to: CGPoint(x: midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: midX, y: tipY))
-            path.move(to: CGPoint(x: midX - wingSpread, y: tipY - wingLen))
-            path.addLine(to: CGPoint(x: midX, y: tipY))
-            path.addLine(to: CGPoint(x: midX + wingSpread, y: tipY - wingLen))
-            return path
-        }
-    }
-}
-
-// MARK: - Shared Card Chrome & Static Mark
-
-/// Static 16pt state mark: avoids pulsing 5 dots at once ("one moving lead" rule).
-/// Renders in `LAAColor.ownBubbleText` when placed on the single teal focal card.
-struct LAAWorkPipelineStateMark: View {
-    let tone: LAAWorkPipelineCardTone
-    var onFocal: Bool = false
-
-    private var markSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
+struct LAAWorkSwarmLine: View {
+    let summary: LAAWorkSwarmSummary
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Group {
-            switch tone {
-            case .active:
-                Text(verbatim: LAAShape.normal)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(onFocal ? LAAColor.ownBubbleText : LAAColor.link)
-            case .idle:
-                Text(verbatim: LAAShape.unknown)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(onFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText)
-            case .attention:
-                Text(verbatim: LAAShape.attention)
-                    .laaTextStyle(.note)
-                    .foregroundStyle(onFocal ? LAAColor.ownBubbleText : LAAColor.attention)
-            case .error:
-                if onFocal {
-                    Text(verbatim: LAAShape.attention)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.ownBubbleText)
-                } else {
-                    LAAWorkStatusMark(status: .error)
+            if LAAFlowMetrics.stacks(typeSize) {
+                line(summary.parts).fixedSize(horizontal: false, vertical: true)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    line(summary.parts).fixedSize()
+                    line(summary.compactParts).fixedSize()
+                    line(summary.compactParts).truncationMode(.tail)
                 }
+                .lineLimit(1)
             }
         }
-        .frame(width: markSize, height: markSize, alignment: .center)
-        .accessibilityHidden(true)
+        .laaTextStyle(.note)
+        .monospacedDigit()
+        .foregroundStyle(LAAColor.secondaryText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: summary.parts
+            .map { "\($0.label) \($0.count.map(String.init) ?? "未確認")" }
+            .joined(separator: "、")))
+        .accessibilityIdentifier("work.sessions.pipeline.summary")
+    }
+
+    private func line(_ parts: [LAAWorkSwarmSummary.Part]) -> Text {
+        var text = AttributedString()
+        for (index, part) in parts.enumerated() {
+            if index > 0 { text += AttributedString(" · ") }
+            var run = AttributedString(part.text)
+            if part.isRunning { run.swiftUI.foregroundColor = LAAColor.link }
+            text += run
+        }
+        return Text(text)
     }
 }
 
-/// Shared `component.roleFlow` card chrome (`r = 8 * platformScale`):
-/// - Focal card (exactly 1 per flow): `LAAColor.ownBubble` solid teal fill with
-///   `LAAColor.ownBubbleText` inks and a `1pt` teal outer ring at `2pt` offset when focused/selected.
-/// - Non-focal cards: opaque `LAAColor.surface`, `1pt * platformScale` `LAAColor.separator` border,
-///   plus an inset `2pt * platformScale` `LAAColor.attention` left spine when `tone == .attention`.
-/// Zero glass, zero shadows, zero nested cards.
-struct LAAWorkPipelineCardChrome: ViewModifier {
-    let tone: LAAWorkPipelineCardTone
-    let isFocal: Bool
-    let isFocused: Bool
+// MARK: - Graph
 
-    private var scale: CGFloat { LAAType.platformScale }
+/// The five stages as a graph, or as a joined list at large text sizes. Each stage view is one
+/// button whose label is `LAAWorkPipelineNode`.
+struct LAAWorkPipelineGraph<Intake: View, Router: View, Swarms: View, Veritas: View, Release: View>: View {
+    let desktop: Bool
+    @ViewBuilder let intake: () -> Intake
+    @ViewBuilder let router: () -> Router
+    @ViewBuilder let swarms: () -> Swarms
+    @ViewBuilder let veritas: () -> Veritas
+    @ViewBuilder let release: () -> Release
 
-    func body(content: Content) -> some View {
-        let radius = LAAWorkPipelineGeometry.cardCornerRadius * scale
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let fill: Color = isFocal ? LAAColor.ownBubble : LAAColor.surface
-        let border: Color = isFocal ? LAAColor.ownBubble : LAAColor.separator
-        content
-            .background(fill, in: shape)
-            .overlay(
-                shape
-                    .strokeBorder(border, lineWidth: LAAStroke.rule * scale)
-                    .allowsHitTesting(false)
-            )
-            .overlay {
-                if isFocal && isFocused {
-                    RoundedRectangle(cornerRadius: (LAAWorkPipelineGeometry.cardCornerRadius + 2) * scale, style: .continuous)
-                        .strokeBorder(LAAColor.link, lineWidth: LAAStroke.rule * scale)
-                        .padding(-3 * scale)
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment: .leading) {
-                if tone.showsAttentionSpine {
-                    Rectangle()
-                        .fill(isFocal ? LAAColor.ownBubbleText : LAAColor.attention)
-                        .frame(width: LAAStroke.ruleStrong * scale)
-                        .padding(.vertical, LAASpace.s12)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(shape)
-    }
-}
-
-extension View {
-    func laaWorkPipelineCard(
-        tone: LAAWorkPipelineCardTone,
-        isFocal: Bool = false,
-        isFocused: Bool = false
-    ) -> some View {
-        modifier(LAAWorkPipelineCardChrome(tone: tone, isFocal: isFocal, isFocused: isFocused))
-    }
-}
-
-/// Responsive Mac pipeline header row: drops icon first, then shortens title when
-/// the window narrows toward minimum width so titles never truncate into 2-character stubs.
-struct LAAWorkPipelineDesktopHeader: View {
-    let stage: LAAWorkPipelineStage
-    let tone: LAAWorkPipelineCardTone
-    var isFocal: Bool = false
-
-    private var iconSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
-    private var numeralColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link }
-    private var iconColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText }
-    private var titleColor: Color { isFocal ? LAAColor.ownBubbleText : LAAColor.text }
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                numeralText
-                LAAIconImage(stage.icon, size: iconSize)
-                    .environment(\.laaIconMono, true)
-                    .foregroundStyle(iconColor)
-                    .accessibilityHidden(true)
-                titleText(stage.desktopTitle, fixed: true)
-                Spacer(minLength: LAASpace.s4)
-                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
+        if LAAFlowMetrics.stacks(typeSize) {
+            VStack(alignment: .leading, spacing: 0) {
+                intake()
+                LAAFlowStackConnector(step: 0).zIndex(-1)
+                router()
+                LAAFlowStackConnector(step: 1).zIndex(-1)
+                swarms()
+                LAAFlowStackConnector(step: 2).zIndex(-1)
+                veritas()
+                LAAFlowStackConnector(step: 3).zIndex(-1)
+                release()
             }
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                numeralText
-                titleText(stage.desktopTitle, fixed: true)
-                Spacer(minLength: LAASpace.s4)
-                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
-            }
-            HStack(alignment: .center, spacing: LAASpace.s4) {
-                numeralText
-                titleText(stage.shortTitle, fixed: true)
-                Spacer(minLength: 0)
-                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
-            }
-            HStack(alignment: .center, spacing: LAASpace.s4) {
-                numeralText
-                titleText(stage.shortTitle, fixed: false)
-                Spacer(minLength: 0)
-                LAAWorkPipelineStateMark(tone: tone, onFocal: isFocal)
+        } else {
+            let scale = LAAType.platformScale
+            let desktop = desktop
+            LAAFlowGraph(
+                idealWidth: (desktop ? 960 : 358) * scale,
+                plan: { LAAWorkPipelineGeometry.plan(width: $0, scale: scale, desktop: desktop) }
+            ) {
+                intake()
+                router()
+                swarms()
+                veritas()
+                release()
             }
         }
     }
-
-    private var numeralText: some View {
-        Text(verbatim: stage.numeral)
-            .laaTextStyle(.note)
-            .fontWeight(.semibold)
-            .monospacedDigit()
-            .foregroundStyle(numeralColor)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func titleText(_ text: String, fixed: Bool) -> some View {
-        Text(verbatim: text)
-            .laaTextStyle(.secondary)
-            .fontWeight(.medium)
-            .foregroundStyle(titleColor)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .fixedSize(horizontal: fixed, vertical: false)
-    }
 }
 
-/// Standard interior content layout for single-metric pipeline cards (`01` Mac, `02`, `03`, `04`):
-/// - iPhone (`desktop == false`): top row numeral + mark, 8pt gap, icon + title, 4pt gap, metric.
-/// - Mac (`desktop == true`): responsive header row, 8pt gap, metric.
-struct LAAWorkPipelineCardContent: View {
+/// One stage's tile and words.
+struct LAAWorkPipelineNode: View {
     let stage: LAAWorkPipelineStage
     let metric: LAAWorkPipelineMetric
-    let desktop: Bool
-    var isFocal: Bool = false
+    let isFocal: Bool
+    let isSelected: Bool
 
     @Environment(\.dynamicTypeSize) private var typeSize
-
-    private var iconSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
-    private var stacked: Bool { LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) }
-    private var numeralColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link }
-    private var iconColor: Color { isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText }
-    private var titleColor: Color { isFocal ? LAAColor.ownBubbleText : LAAColor.text }
-    private var metricColor: Color { isFocal ? LAAColor.ownBubbleText : metric.tone.metricColor }
+    @Environment(\.laaDesktop) private var desktop
 
     var body: some View {
-        Group {
-            if stacked {
-                VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAWorkPipelineDesktopHeader(stage: stage, tone: metric.tone, isFocal: isFocal)
-                    metricLine
-                }
-                .padding(LAASpace.s12)
-                .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            } else if desktop {
-                VStack(alignment: .leading, spacing: LAASpace.s8) {
-                    LAAWorkPipelineDesktopHeader(stage: stage, tone: metric.tone, isFocal: isFocal)
-                    metricLine
-                }
-                .padding(LAASpace.s12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        let scale = LAAType.platformScale
+        let stacked = LAAFlowMetrics.stacks(typeSize)
+        LAAFlowNode(
+            number: stage.numeral,
+            mark: metric.mark,
+            title: desktop || stacked ? stage.desktopTitle : stage.compactTitle,
+            shortTitle: stage.compactTitle,
+            detail: metric.full,
+            shortDetail: metric.narrow,
+            detailColor: metric.tone.metricColor,
+            isFocal: isFocal,
+            artwork: stage.icon == nil ? .portrait : .icon,
+            isSelected: isSelected,
+            stack: stacked ? .init(joinsAbove: stage != .intake, joinsBelow: stage != .release) : nil,
+            textWidth: desktop ? nil : LAAWorkPipelineGeometry.compactTextWidth
+        ) {
+            if let icon = stage.icon {
+                LAAIconImage(icon, size: LAAFlowMetrics.iconSize * scale)
+                    .environment(\.laaIconMono, true)
             } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .center, spacing: LAASpace.s4) {
-                        Text(verbatim: stage.numeral)
-                            .laaTextStyle(.note)
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .foregroundStyle(numeralColor)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: LAASpace.s4)
-                        LAAWorkPipelineStateMark(tone: metric.tone, onFocal: isFocal)
-                    }
-                    Spacer(minLength: LAASpace.s8)
-                    HStack(alignment: .center, spacing: LAASpace.s8) {
-                        LAAIconImage(stage.icon, size: iconSize)
-                            .environment(\.laaIconMono, true)
-                            .foregroundStyle(iconColor)
-                            .accessibilityHidden(true)
-                        Text(verbatim: stage.compactTitle)
-                            .laaTextStyle(.secondary)
-                            .fontWeight(.medium)
-                            .foregroundStyle(titleColor)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
-                    Spacer().frame(height: LAASpace.s4)
-                    metricLine
-                }
-                .padding(LAASpace.s12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                LAAStaffStill(staff: .reviewer, size: LAAFlowMetrics.portraitSize * scale)
             }
-        }
-    }
-
-    private var metricLine: some View {
-        ViewThatFits(in: .horizontal) {
-            Text(verbatim: metric.full)
-                .laaTextStyle(.note)
-                .fontWeight(.medium)
-                .monospacedDigit()
-                .foregroundStyle(metricColor)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            Text(verbatim: metric.narrow)
-                .laaTextStyle(.note)
-                .fontWeight(.medium)
-                .monospacedDigit()
-                .foregroundStyle(metricColor)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-            Text(verbatim: metric.full)
-                .laaTextStyle(.note)
-                .fontWeight(.medium)
-                .monospacedDigit()
-                .foregroundStyle(metricColor)
-                .lineLimit(1)
-                .truncationMode(.tail)
         }
     }
 }
 
-// MARK: - Stage 01: Owner Intake Card & Detail Sheet
+// MARK: - Stage 01: Owner Intake
 
 struct LAAWorkPipelineIntakeCard: View {
-    let desktop: Bool
-    var isFocal: Bool = false
-    var accessibilityRowMode = false
+    let isFocal: Bool
 
-    @Environment(\.dynamicTypeSize) private var typeSize
     @ObservedObject private var boardStore = LAADecisionBoardSnapshotStore.shared
     @State private var showingSheet = false
     @State private var pendingURL: URL?
@@ -950,71 +653,11 @@ struct LAAWorkPipelineIntakeCard: View {
         )
     }
 
-    private var iconSize: CGFloat { LAAIconSize.inline * LAAType.platformScale }
-
     var body: some View {
         Button {
             showingSheet = true
         } label: {
-            Group {
-                if accessibilityRowMode {
-                    HStack(alignment: .center, spacing: LAASpace.s8) {
-                        LAAIconImage(.decision, size: iconSize)
-                            .environment(\.laaIconMono, true)
-                            .foregroundStyle(LAAColor.secondaryText)
-                            .accessibilityHidden(true)
-                        Text(verbatim: LAAWorkPipelineStage.intake.desktopTitle)
-                            .laaTextStyle(.secondary)
-                            .fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
-                        Spacer(minLength: LAASpace.s8)
-                        Text(verbatim: metric.full)
-                            .laaTextStyle(.note)
-                            .fontWeight(.medium)
-                            .monospacedDigit()
-                            .foregroundStyle(metric.tone.metricColor)
-                        LAAWorkPipelineStateMark(tone: metric.tone)
-                    }
-                    .padding(.vertical, LAASpace.s8)
-                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-                    .contentShape(Rectangle())
-                } else if desktop || LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
-                    LAAWorkPipelineCardContent(stage: .intake, metric: metric, desktop: true, isFocal: isFocal)
-                        .laaWorkPipelineCard(tone: metric.tone, isFocal: isFocal, isFocused: showingSheet)
-                } else {
-                    // iPhone Tier 1 (48pt full-width bar): 01 · icon · Owner Intake ─── metric · mark
-                    HStack(alignment: .center, spacing: LAASpace.s8) {
-                        Text(verbatim: LAAWorkPipelineStage.intake.numeral)
-                            .laaTextStyle(.note)
-                            .fontWeight(.semibold)
-                            .monospacedDigit()
-                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link)
-                            .fixedSize(horizontal: true, vertical: false)
-                        LAAIconImage(.decision, size: iconSize)
-                            .environment(\.laaIconMono, true)
-                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText)
-                            .accessibilityHidden(true)
-                        Text(verbatim: LAAWorkPipelineStage.intake.compactTitle)
-                            .laaTextStyle(.secondary)
-                            .fontWeight(.medium)
-                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText : LAAColor.text)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer(minLength: LAASpace.s8)
-                        Text(verbatim: metric.full)
-                            .laaTextStyle(.note)
-                            .fontWeight(.medium)
-                            .monospacedDigit()
-                            .foregroundStyle(isFocal ? LAAColor.ownBubbleText : metric.tone.metricColor)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        LAAWorkPipelineStateMark(tone: metric.tone, onFocal: isFocal)
-                    }
-                    .padding(.horizontal, LAASpace.s12)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .laaWorkPipelineCard(tone: metric.tone, isFocal: isFocal, isFocused: showingSheet)
-                }
-            }
+            LAAWorkPipelineNode(stage: .intake, metric: metric, isFocal: isFocal, isSelected: showingSheet)
         }
         .buttonStyle(LAATactileButtonStyle())
         .accessibilityElement(children: .ignore)

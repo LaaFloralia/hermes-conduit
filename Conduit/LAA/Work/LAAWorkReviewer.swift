@@ -100,7 +100,7 @@ struct LAAWorkReviewer: View {
     @State private var loading = true
     @State private var showingActivity = false
     @State private var pendingOpenSessionID: String?
-    @State private var activeDotsCount = 0
+    @State private var liveDotsCount: Int?
 
     #if DEBUG
     private var fixture: LAAWorkReviewerFixture.Launch? { LAAWorkReviewerFixture.launched }
@@ -277,8 +277,7 @@ struct LAAWorkReviewer: View {
     private func pipelineReviewerButton(isFocal: Bool) -> some View {
         let metric = pipelineVeritasMetric
         return Button { showingActivity = true } label: {
-            LAAWorkPipelineCardContent(stage: .veritas, metric: metric, desktop: desktop, isFocal: isFocal)
-                .laaWorkPipelineCard(tone: metric.tone, isFocal: isFocal, isFocused: showingActivity)
+            LAAWorkPipelineNode(stage: .veritas, metric: metric, isFocal: isFocal, isSelected: showingActivity)
         }
         .buttonStyle(LAATactileButtonStyle())
         .accessibilityElement(children: .ignore)
@@ -293,161 +292,70 @@ struct LAAWorkReviewer: View {
         LAAWorkComputeCell(compute: snapshot?.compute, sessions: displaySessions, listLoaded: listLoaded)
     }
 
-    @ViewBuilder
-    private func makeDotsStrip(
-        config: PipelineConfig,
-        showTopRule: Bool,
-        pipelineCard: Bool,
-        pipelineFocal: Bool,
-        runningSessions: [LAAWorkSession],
-        runningCount: Int
-    ) -> some View {
-        #if DEBUG
-        LAAWorkDotsStrip(
+    private func dotsStrip(_ config: PipelineConfig, running: [LAAWorkSession], isFocal: Bool) -> LAAWorkDotsStrip {
+        var strip = LAAWorkDotsStrip(
             isVisible: config.isVisible,
             refreshToken: config.refreshToken,
-            showTopRule: showTopRule,
-            pipelineCard: pipelineCard,
-            pipelineFocal: pipelineFocal,
-            runningSessions: runningSessions,
-            runningCountOverride: runningCount,
+            isFocal: isFocal,
+            runningSessions: running,
+            compute: snapshot?.compute,
             hasLoadedSessions: listLoaded,
-            onActiveDotsCountChange: { activeDotsCount = $0 },
-            onOpenSession: config.onOpenSwarmSession,
-            previewSnapshot: config.previewDotsSnapshot
-        )
-        #else
-        LAAWorkDotsStrip(
-            isVisible: config.isVisible,
-            refreshToken: config.refreshToken,
-            showTopRule: showTopRule,
-            pipelineCard: pipelineCard,
-            pipelineFocal: pipelineFocal,
-            runningSessions: runningSessions,
-            runningCountOverride: runningCount,
-            hasLoadedSessions: listLoaded,
-            onActiveDotsCountChange: { activeDotsCount = $0 },
+            onLiveDotsCountChange: { liveDotsCount = $0 },
             onOpenSession: config.onOpenSwarmSession
         )
+        #if DEBUG
+        strip.previewSnapshot = config.previewDotsSnapshot
         #endif
+        return strip
     }
 
-    @ViewBuilder
-    private func makeBuildEnvStrip(
-        config: PipelineConfig,
-        showTopRule: Bool,
-        pipelineCard: Bool,
-        pipelineFocal: Bool
-    ) -> some View {
+    private func buildEnvStrip(_ config: PipelineConfig, isFocal: Bool) -> LAAWorkBuildEnvStrip {
+        var strip = LAAWorkBuildEnvStrip(
+            isVisible: config.isVisible,
+            refreshToken: config.refreshToken,
+            isFocal: isFocal
+        )
         #if DEBUG
-        LAAWorkBuildEnvStrip(
-            isVisible: config.isVisible,
-            refreshToken: config.refreshToken,
-            showTopRule: showTopRule,
-            pipelineCard: pipelineCard,
-            pipelineFocal: pipelineFocal,
-            previewSnapshot: config.previewBuildEnvSnapshot
-        )
-        #else
-        LAAWorkBuildEnvStrip(
-            isVisible: config.isVisible,
-            refreshToken: config.refreshToken,
-            showTopRule: showTopRule,
-            pipelineCard: pipelineCard,
-            pipelineFocal: pipelineFocal
-        )
+        strip.previewSnapshot = config.previewBuildEnvSnapshot
         #endif
+        return strip
     }
 
     private func pipelineView(_ config: PipelineConfig) -> some View {
-        let runningSessions = displaySessions.filter { !$0.isArchived && ["running", "created"].contains($0.phase) }
-        let runningCount = LAAWorkSessionTally(sessions: displaySessions).running
-        let boardSnap = decisionBoardStore.snapshot
+        let running = LAAWorkSwarmSummary.running(displaySessions)
+        let board = decisionBoardStore.snapshot
         let focal = LAAWorkPipelinePresentation.focalStage(
-            runningSessions: runningCount,
-            activeDotsCount: activeDotsCount,
+            runningSessions: running.count,
+            activeDotsCount: liveDotsCount ?? 0,
             veritasTally: displayTally,
             veritasSnapshot: snapshot,
-            waitingOwnerDecisions: boardSnap.waitingCount,
-            boardLoaded: boardSnap.isLoaded
+            waitingOwnerDecisions: board.waitingCount,
+            boardLoaded: board.isLoaded
         )
-        return Group {
-            if LAAWorkPipelinePresentation.usesFallbackLayout(for: typeSize) {
-                // Iris HF2: Above `.xLarge`, preserve the shared `r=8` 5-card flow vertically in strict
-                // causal order (`01` -> `02` -> `03` -> `04` -> `05`) with `1.5pt` teal open-arrowhead
-                // connectors and the single active teal focal stage.
-                VStack(alignment: .leading, spacing: 0) {
-                    LAAWorkPipelineIntakeCard(
-                        desktop: desktop,
-                        isFocal: focal == .intake
-                    )
-                    LAAWorkPipelineVerticalConnector()
-                        .padding(.leading, LAASpace.s12)
-                    LAAWorkComputeCell(
-                        compute: snapshot?.compute,
-                        sessions: displaySessions,
-                        listLoaded: listLoaded,
-                        pipelineCard: true,
-                        pipelineFocal: focal == .router
-                    )
-                    LAAWorkPipelineVerticalConnector()
-                        .padding(.leading, LAASpace.s12)
-                    makeDotsStrip(
-                        config: config,
-                        showTopRule: false,
-                        pipelineCard: true,
-                        pipelineFocal: focal == .swarms,
-                        runningSessions: runningSessions,
-                        runningCount: runningCount
-                    )
-                    LAAWorkPipelineVerticalConnector()
-                        .padding(.leading, LAASpace.s12)
-                    pipelineReviewerButton(isFocal: focal == .veritas)
-                    LAAWorkPipelineVerticalConnector()
-                        .padding(.leading, LAASpace.s12)
-                    makeBuildEnvStrip(
-                        config: config,
-                        showTopRule: false,
-                        pipelineCard: true,
-                        pipelineFocal: focal == .release
-                    )
-                }
-            } else {
-                LAAWorkPipelineLayout(scale: LAAType.platformScale, desktop: desktop) {
-                    LAAWorkPipelineIntakeCard(
-                        desktop: desktop,
-                        isFocal: focal == .intake
-                    )
-                    LAAWorkComputeCell(
-                        compute: snapshot?.compute,
-                        sessions: displaySessions,
-                        listLoaded: listLoaded,
-                        pipelineCard: true,
-                        pipelineFocal: focal == .router
-                    )
-                    makeDotsStrip(
-                        config: config,
-                        showTopRule: false,
-                        pipelineCard: true,
-                        pipelineFocal: focal == .swarms,
-                        runningSessions: runningSessions,
-                        runningCount: runningCount
-                    )
-                    pipelineReviewerButton(isFocal: focal == .veritas)
-                    makeBuildEnvStrip(
-                        config: config,
-                        showTopRule: false,
-                        pipelineCard: true,
-                        pipelineFocal: focal == .release
-                    )
-                }
-                .background(
-                    LAAWorkPipelineConnectorsView(
-                        scale: LAAType.platformScale,
-                        desktop: desktop
-                    )
+        return VStack(alignment: .leading, spacing: LAASpace.s8) {
+            LAAWorkPipelineGraph(desktop: desktop) {
+                LAAWorkPipelineIntakeCard(isFocal: focal == .intake)
+            } router: {
+                LAAWorkComputeCell(
+                    compute: snapshot?.compute,
+                    sessions: displaySessions,
+                    listLoaded: listLoaded,
+                    pipelineCard: true,
+                    pipelineFocal: focal == .router
                 )
+            } swarms: {
+                dotsStrip(config, running: running, isFocal: focal == .swarms)
+            } veritas: {
+                pipelineReviewerButton(isFocal: focal == .veritas)
+            } release: {
+                buildEnvStrip(config, isFocal: focal == .release)
             }
+            LAAWorkSwarmLine(summary: LAAWorkSwarmSummary(
+                sessions: displaySessions,
+                sessionsLoaded: listLoaded,
+                dots: liveDotsCount,
+                compute: snapshot?.compute
+            ))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("work.sessions.pipeline")

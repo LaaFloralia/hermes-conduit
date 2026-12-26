@@ -34,83 +34,114 @@ enum LAAUsageSeatRole: String, Equatable, Sendable {
     }
 }
 
-/// Canonical 1-card-1-role nodes of Hortensia's Usage meter routing pipeline.
+/// The four roles of the Usage routing diamond: one role per tile.
 enum LAAUsageRoutingNodeID: String, CaseIterable, Identifiable, Equatable, Sendable {
-    case ultra1
-    case proSub4
-    case ultra2
-    case claudeMax
-    case zdrDS1214
+    case primary
+    case design
+    case build
+    case review
 
     var id: String { rawValue }
+
+    var number: String {
+        switch self {
+        case .primary: "01"
+        case .design: "02"
+        case .build: "03"
+        case .review: "04"
+        }
+    }
 }
 
-/// Visual state tone for a routing node (always paired with a distinct geometric shape).
-enum LAAUsageRoutingTone: Equatable, Sendable {
-    case active
-    case overflow
-    case reserved
-    case caution
-    case critical
-    case unknown
-}
-
-/// Single role card model in the 1-card-1-role meter routing diagram.
+/// One tile of the diamond and its inspector copy. It carries no quota numbers:
+/// the meter cards directly below the diagram show those.
 struct LAAUsageRoutingNode: Identifiable, Equatable, Sendable {
     let id: LAAUsageRoutingNodeID
-    let number: String
-    let kicker: String
     let title: String
-    let roleTag: String
-    let allocationLabel: String
-    let metricPrimary: String
-    let metricSecondary: String?
-    let tone: LAAUsageRoutingTone
-    let isFocal: Bool
-    let targetCardID: String
-    let receivesJa: String
-    let handsOffJa: String
-    let boundaryJa: String
+    let shortTitle: String
+    let role: String
+    /// Provider whose mark is drawn; nil draws the code icon.
+    let provider: String?
+    let mark: LAAFlowMark
+    let receives: String
+    let handsOff: String
+    let note: String
+
+    var number: String { id.number }
+
+    var stateLabel: String { Self.stateLabel(mark) }
+
+    static func stateLabel(_ mark: LAAFlowMark) -> String {
+        switch mark {
+        case .active, .idle: "Ready"
+        case .attention, .error: "Low"
+        case .unread: "Unread"
+        }
+    }
 }
 
-/// Complete 5-node routing pipeline built deterministically from Usage feed items and `/v1/usage/priority`.
 struct LAAUsageRoutingPipeline: Equatable, Sendable {
-    let ultra1: LAAUsageRoutingNode
-    let proSub4: LAAUsageRoutingNode
-    let ultra2: LAAUsageRoutingNode
-    let claudeMax: LAAUsageRoutingNode
-    let zdrDS1214: LAAUsageRoutingNode
+    let primary: LAAUsageRoutingNode
+    let design: LAAUsageRoutingNode
+    let build: LAAUsageRoutingNode
+    let review: LAAUsageRoutingNode
 
-    var allNodes: [LAAUsageRoutingNode] {
-        [ultra1, proSub4, ultra2, claudeMax, zdrDS1214]
-    }
-
-    /// Active dispatch source feeding the specialist lane (`Claude Max` & `ZDR DS1214`).
-    /// Always resolves to the active Google pool seat (`ultra1` or `proSub4`), never `ultra2` reserve.
-    var activeDispatchSource: LAAUsageRoutingNodeID {
-        proSub4.isFocal ? .proSub4 : .ultra1
-    }
-
-    /// Explicit origin caption for the specialist lane in vertical accessibility stacks (Iris HF1),
-    /// e.g. `"From 01 Ultra 1"` (or `"From 02 Pro Sub4"` during overflow), never `"Ultra 2"`.
-    var specialistSourceCaption: String {
-        let source = node(for: activeDispatchSource)
-        return "From \(source.number) \(source.title)"
-    }
+    var allNodes: [LAAUsageRoutingNode] { [primary, design, build, review] }
 
     func node(for id: LAAUsageRoutingNodeID) -> LAAUsageRoutingNode {
         switch id {
-        case .ultra1: ultra1
-        case .proSub4: proSub4
-        case .ultra2: ultra2
-        case .claudeMax: claudeMax
-        case .zdrDS1214: zdrDS1214
+        case .primary: primary
+        case .design: design
+        case .build: build
+        case .review: review
+        }
+    }
+}
+
+/// `01` forks to `02` and `03`, which merge into `04`.
+enum LAAUsageRoutingGeometry {
+    /// iPhone 390 content width; also the width before a proposal arrives.
+    static let idealWidth: CGFloat = 358
+    static let maxWidth: CGFloat = 640
+    private static let rowPitch = LAAFlowMetrics.nodeHeight + LAAFlowMetrics.rowGap
+
+    static func plan(width: CGFloat, scale: CGFloat = 1) -> LAAFlowPlan {
+        let cell = width / 3
+        let top = LAAFlowMetrics.tile / 2 * scale
+        let bottom = top + rowPitch * scale
+        let middle = (top + bottom) / 2
+        let centres = [
+            CGPoint(x: cell / 2, y: middle),
+            CGPoint(x: width / 2, y: top),
+            CGPoint(x: width / 2, y: bottom),
+            CGPoint(x: width - cell / 2, y: middle),
+        ]
+        return LAAFlowPlan(
+            width: width,
+            height: (rowPitch + LAAFlowMetrics.nodeHeight) * scale,
+            cell: cell,
+            centres: centres,
+            scale: scale
+        ) { tiles, overlap in
+            [(0, 1, cell, 0), (0, 2, cell, 0), (1, 3, cell * 2, 1), (2, 3, cell * 2, 1)].map { from, to, turn, step in
+                LAAFlowPlan.Link(
+                    from: from,
+                    to: to,
+                    points: [
+                        CGPoint(x: tiles[from].maxX - overlap, y: tiles[from].midY),
+                        CGPoint(x: turn, y: tiles[from].midY),
+                        CGPoint(x: turn, y: tiles[to].midY),
+                        CGPoint(x: tiles[to].minX + overlap, y: tiles[to].midY),
+                    ],
+                    step: step
+                )
+            }
         }
     }
 }
 
 /// Pure testable model for Google AI seat visibility (locking Ultra 2 permanently visible
-/// at 0% allocation drain) and the 1-card-1-role meter routing pipeline.
+/// at 0% allocation drain) and the four-role routing diamond.
 enum LAAUsageRoutingModel {
     /// Ultra seats rendered inside the Google AI card.
     /// Seats 1 and 2 (`Ultra 1`, `Ultra 2`) are ALWAYS visible even when `/v1/usage/priority`
@@ -172,345 +203,80 @@ enum LAAUsageRoutingModel {
         return .standby
     }
 
-    /// Builds the self-explanatory 5-node 1-card-1-role routing pipeline:
-    /// `[Ultra 1 Active] -> [Pro Sub4 Overflow] | [Ultra 2 Reserved 0%]`,
-    /// `[Claude Max Design]`, `[ZDR DS1214 Implementation]`.
+    /// Builds the four roles and their readiness from the Usage feed.
     static func buildPipeline(
         items: [LAAUsageItem],
         priority: LAAUsagePriority?,
         now: Date
     ) -> LAAUsageRoutingPipeline {
-        let googleAccounts = LAAUsageCardModel.accounts(items)
-        let ultra1Item = googleAccounts.first { LAAWidgetUsageBuilder.googleAccountID(for: $0.id) == "ultra" }
-        let ultra2Item = googleAccounts.first { LAAWidgetUsageBuilder.googleAccountID(for: $0.id) == "ultra2" }
-        let sub4Item = googleAccounts.first { LAAWidgetUsageBuilder.googleAccountID(for: $0.id) == "sub4" }
-        let claudeItem = LAAUsageCardModel.item("claude", in: items)
-
-        let u1Role = seatRole(accountKey: "ultra", item: ultra1Item, priority: priority)
-        let sub4Role = seatRole(accountKey: "sub4", item: sub4Item, priority: priority)
-        let u2Role = seatRole(accountKey: "ultra2", item: ultra2Item, priority: priority)
-
-        // Strict single focal teal surface: Ultra 1 when active, else Pro Sub4 if actively taking traffic.
-        let sub4Focal = sub4Role == .active && u1Role != .active
-        let u1Focal = !sub4Focal
-
-        let u1Windows = LAAUsageCardModel.windows(provider: LAAWidgetUsageBuilder.ultraProviderID(seat: 1), item: ultra1Item, now: now)
-        let sub4Windows = LAAUsageCardModel.windows(provider: "google-ai-pro-sub4", item: sub4Item, now: now)
-        let u2Windows = LAAUsageCardModel.windows(provider: LAAWidgetUsageBuilder.ultraProviderID(seat: 2), item: ultra2Item, now: now)
-        let claudeWindows = LAAUsageCardModel.windows(provider: "claude", item: claudeItem, now: now)
-        let dsAmount = LAAUsageCardModel.amount(provider: "opengateway", items: items, now: now)
-
-        let u1Metric = compactQuotaSummary(windows: u1Windows)
-        let sub4Metric = compactQuotaSummary(windows: sub4Windows)
-        let u2Metric = compactQuotaSummary(windows: u2Windows)
-        let claudeMetric = compactQuotaSummary(windows: claudeWindows)
-
-        let ultra1 = LAAUsageRoutingNode(
-            id: .ultra1,
-            number: "01",
-            kicker: "PRIMARY",
-            title: "Ultra 1",
-            roleTag: u1Role == .active ? "Active" : u1Role.badgeText,
-            allocationLabel: u1Role == .active ? "Active" : "Standby",
-            metricPrimary: u1Metric.primary,
-            metricSecondary: u1Metric.secondary,
-            tone: quotaTone(windows: u1Windows, fallback: u1Role == .active ? .active : .overflow),
-            isFocal: u1Focal,
-            targetCardID: LAAWidgetUsageBuilder.googleGroup,
-            receivesJa: "Work親・通常Chat・並列統括の主軸トラフィック",
-            handsOffJa: "枠逼迫・超過時は Pro Sub4（02）へ自動退避",
-            boundaryJa: "最優先のGoogle主枠。残量低下を検知すると自動で02へ逃がし、Ultra 2へは消費を流しません。"
-        )
-
-        let proSub4 = LAAUsageRoutingNode(
-            id: .proSub4,
-            number: "02",
-            kicker: "OVERFLOW",
-            title: "Pro Sub4",
-            roleTag: sub4Role == .active ? "Active" : "Overflow",
-            allocationLabel: sub4Role == .active ? "Active" : "Overflow",
-            metricPrimary: sub4Metric.primary,
-            metricSecondary: sub4Metric.secondary ?? "2027/01/21",
-            tone: quotaTone(windows: sub4Windows, fallback: sub4Role == .active ? .active : .overflow),
-            isFocal: sub4Focal,
-            targetCardID: LAAWidgetUsageBuilder.googleGroup,
-            receivesJa: "Ultra 1（01）の枠超過・並列バースト分",
-            handsOffJa: "Ultra 1 回復後は自動で主軸へ復帰",
-            boundaryJa: "2027/01/21 JST まで有効な退避プール。主枠の詰まりだけを吸収します。"
-        )
-
-        let ultra2 = LAAUsageRoutingNode(
-            id: .ultra2,
-            number: "03",
-            kicker: "RESERVE",
-            title: "Ultra 2",
-            roleTag: u2Role == .reserved ? "Reserved 0%" : u2Role.badgeText,
-            allocationLabel: u2Role == .reserved ? "0% Drain" : u2Role.badgeText,
-            metricPrimary: u2Metric.primary,
-            metricSecondary: u2Metric.secondary,
-            tone: u2Role == .reserved ? .reserved : quotaTone(windows: u2Windows, fallback: .active),
-            isFocal: false,
-            targetCardID: LAAWidgetUsageBuilder.googleGroup,
-            receivesJa: "自動配分 0%（自動ルーティング除外・待機保持）",
-            handsOffJa: "手動解禁時のみ待機予備として切替",
-            boundaryJa: "配分消費 0% の間も常時表示を維持し、5h・7d残量と特典メーターをそのまま監視できます。"
-        )
-
-        let claudeMax = LAAUsageRoutingNode(
-            id: .claudeMax,
-            number: "04",
-            kicker: "DESIGN",
-            title: "Claude Max",
-            roleTag: "Design",
-            allocationLabel: "Opus 5.6",
-            metricPrimary: claudeMetric.primary,
-            metricSecondary: claudeMetric.secondary,
-            tone: quotaTone(windows: claudeWindows, fallback: .active),
-            isFocal: false,
-            targetCardID: "claude",
-            receivesJa: "UI/UXデザイン・3D制作・視覚検収・中核設計",
-            handsOffJa: "検収済み成果とデザイン評価票を親へ返却",
-            boundaryJa: "Opus 5.6 サブエージェント専用枠。通常のWork親や単独長期Sessionには使いません。"
-        )
-
-        let dsMetricPrimary = dsAmount.amount ?? dsAmount.unreadLabel ?? LAAWidgetUsageBuilder.notFetched
-        let dsTone: LAAUsageRoutingTone = {
-            guard dsAmount.amount != nil else { return .unknown }
-            switch LAAMeterLevel(remaining: dsAmount.fraction) {
-            case .critical: return .critical
-            case .caution: return .caution
-            case .normal, .unknown: return .active
-            }
-        }()
-
-        let zdrDS1214 = LAAUsageRoutingNode(
-            id: .zdrDS1214,
-            number: "05",
-            kicker: "BUILD",
-            title: "ZDR DS1214",
-            roleTag: "Implementation",
-            allocationLabel: "OpenGateway",
-            metricPrimary: dsMetricPrimary,
-            metricSecondary: "ZDR",
-            tone: dsTone,
-            isFocal: false,
-            targetCardID: "opengateway",
-            receivesJa: "定型実装・テスト・コード監査の非機密タスク",
-            handsOffJa: "実装差分とテスト結果を親・Veritasへ提出",
-            boundaryJa: "保持なし（ZDR）経路。機密データ・Brain・認証情報は送信せず公開コードのみ扱います。"
-        )
-
+        func windows(_ provider: String) -> [LAAUsageCardWindow] {
+            LAAUsageCardModel.windows(provider: provider, item: LAAUsageCardModel.item(provider, in: items), now: now)
+        }
         return LAAUsageRoutingPipeline(
-            ultra1: ultra1,
-            proSub4: proSub4,
-            ultra2: ultra2,
-            claudeMax: claudeMax,
-            zdrDS1214: zdrDS1214
-        )
-    }
-
-    private static func compactQuotaSummary(windows: [LAAUsageCardWindow]) -> (primary: String, secondary: String?) {
-        let five = windows.first { $0.id == LAAWidgetUsageBuilder.Period.fiveHour.rawValue }?.remainingPercent
-        let week = windows.first { $0.id == LAAWidgetUsageBuilder.Period.weekly.rawValue }?.remainingPercent
-        switch (five, week) {
-        case let (f?, w?):
-            return ("5h \(LAAEmployeeUsageText.percent(f))", "7d \(LAAEmployeeUsageText.percent(w))")
-        case let (f?, nil):
-            return ("5h \(LAAEmployeeUsageText.percent(f))", nil)
-        case let (nil, w?):
-            return ("7d \(LAAEmployeeUsageText.percent(w))", nil)
-        case (nil, nil):
-            return (LAAWidgetUsageBuilder.notFetched, nil)
-        }
-    }
-
-    private static func quotaTone(windows: [LAAUsageCardWindow], fallback: LAAUsageRoutingTone) -> LAAUsageRoutingTone {
-        let known = windows
-            .filter { $0.id == LAAWidgetUsageBuilder.Period.fiveHour.rawValue || $0.id == LAAWidgetUsageBuilder.Period.weekly.rawValue }
-            .compactMap(\.remainingPercent)
-        guard let lowest = known.min() else { return .unknown }
-        switch LAAMeterLevel(remainingPercent: lowest) {
-        case .critical: return .critical
-        case .caution: return .caution
-        case .normal, .unknown: return fallback
-        }
-    }
-}
-
-// MARK: - Orthogonal r=8 Flow Connectors
-
-/// Tracks the horizontal center of each top-row routing card in the pipeline coordinate space
-/// so `LAAOrthogonalForkRail` starts its stem directly beneath the active dispatch card (Iris H1).
-private struct LAAFlowNodeCentersKey: PreferenceKey {
-    static let defaultValue: [LAAUsageRoutingNodeID: CGFloat] = [:]
-
-    static func reduce(value: inout [LAAUsageRoutingNodeID: CGFloat], nextValue: () -> [LAAUsageRoutingNodeID: CGFloat]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-}
-
-/// Straight horizontal or vertical teal arrow matching Console's `1.5pt` flow connector grammar.
-struct LAAFlowArrowConnector: View {
-    enum Axis { case horizontal, vertical }
-    let axis: Axis
-    let label: String?
-    var color: Color = LAAColor.link
-
-    var body: some View {
-        switch axis {
-        case .horizontal:
-            VStack(spacing: LAASpace.s4) {
-                if let label {
-                    Text(verbatim: label)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                        .foregroundStyle(color)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                HorizontalArrowShape()
-                    .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                    .frame(width: 24, height: 12)
-            }
-            .accessibilityHidden(true)
-        case .vertical:
-            HStack(spacing: LAASpace.s8) {
-                VerticalArrowShape()
-                    .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                    .frame(width: 12, height: 22)
-                if let label {
-                    Text(verbatim: label)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                        .foregroundStyle(color)
-                        .lineLimit(1)
-                }
-            }
-            .accessibilityHidden(true)
-        }
-    }
-
-    private struct HorizontalArrowShape: Shape {
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            let midY = rect.midY
-            let tipX = rect.maxX - 1
-            p.move(to: CGPoint(x: rect.minX, y: midY))
-            p.addLine(to: CGPoint(x: tipX, y: midY))
-            p.move(to: CGPoint(x: tipX - 5, y: midY - 4.5))
-            p.addLine(to: CGPoint(x: tipX, y: midY))
-            p.addLine(to: CGPoint(x: tipX - 5, y: midY + 4.5))
-            return p
-        }
-    }
-
-    private struct VerticalArrowShape: Shape {
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            let midX = rect.midX
-            let tipY = rect.maxY - 1
-            p.move(to: CGPoint(x: midX, y: rect.minY))
-            p.addLine(to: CGPoint(x: midX, y: tipY))
-            p.move(to: CGPoint(x: midX - 4.5, y: tipY - 5))
-            p.addLine(to: CGPoint(x: midX, y: tipY))
-            p.addLine(to: CGPoint(x: midX + 4.5, y: tipY - 5))
-            return p
-        }
-    }
-}
-
-/// Orthogonal `r=8` (`LAARadius.medium`) fork rail routing from the active Google pool card's
-/// exact center X (`Ultra 1`, or `Pro Sub4` when active) down into the two specialist execution
-/// cards (`Claude Max` & `ZDR DS1214`). Never originates from `Ultra 2` reserve (Iris H1).
-struct LAAOrthogonalForkRail: View {
-    let color: Color
-    var measuredStemX: CGFloat? = nil
-    var fallbackStemFraction: CGFloat = 0.23
-    var leftTargetFraction: CGFloat = 0.25
-    var rightTargetFraction: CGFloat = 0.75
-
-    /// Pure clamped stem X resolver shared by drawing and unit tests.
-    static func resolvedStemX(
-        measured: CGFloat?,
-        width: CGFloat,
-        fallbackFraction: CGFloat
-    ) -> CGFloat {
-        guard width > 0 else { return 0 }
-        let raw = measured ?? (width * fallbackFraction)
-        let inset = min(12, width * 0.1)
-        return min(max(raw, inset), width - inset)
-    }
-
-    /// Fallback stem fraction for the active dispatch card before GeometryReader measures pixels.
-    static func fallbackFraction(for source: LAAUsageRoutingNodeID, wide: Bool) -> CGFloat {
-        switch (source, wide) {
-        case (.ultra1, true): 0.155
-        case (.proSub4, true): 0.49
-        case (.ultra1, false): 0.23
-        case (.proSub4, false): 0.77
-        default: wide ? 0.155 : 0.23
-        }
-    }
-
-    var body: some View {
-        ForkRailShape(
-            cornerRadius: LAARadius.medium,
-            measuredStemX: measuredStemX,
-            fallbackStemFraction: fallbackStemFraction,
-            leftTargetFraction: leftTargetFraction,
-            rightTargetFraction: rightTargetFraction
-        )
-        .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-        .frame(height: 28)
-        .frame(maxWidth: .infinity)
-        .accessibilityHidden(true)
-    }
-
-    private struct ForkRailShape: Shape {
-        let cornerRadius: CGFloat
-        let measuredStemX: CGFloat?
-        let fallbackStemFraction: CGFloat
-        let leftTargetFraction: CGFloat
-        let rightTargetFraction: CGFloat
-
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            let stemX = LAAOrthogonalForkRail.resolvedStemX(
-                measured: measuredStemX,
-                width: rect.width,
-                fallbackFraction: fallbackStemFraction
+            primary: LAAUsageRoutingNode(
+                id: .primary, title: "Google AI Ultra", shortTitle: "Google AI", role: "Primary",
+                provider: LAAWidgetUsageBuilder.googleGroup,
+                mark: readiness(remaining: healthiestGoogleSeat(items: items, priority: priority, now: now)),
+                receives: "社長の依頼、通常Chat、Work全体の統括",
+                handsOff: "デザインは02、定型実装は03へ委譲",
+                note: "統括の主軸。残量と枠の切替は下のメーターに表示。"
+            ),
+            design: LAAUsageRoutingNode(
+                id: .design, title: "Claude Max", shortTitle: "Claude", role: "Design",
+                provider: "claude",
+                mark: readiness(remaining: lowestRemaining(windows("claude"))),
+                receives: "UI/UX、3D、視覚判定、重要な中核設計",
+                handsOff: "デザイン成果と評価を04へ提出",
+                note: "Opus 5.6 のサブエージェント枠。通常のWork親には使わない。"
+            ),
+            build: LAAUsageRoutingNode(
+                id: .build, title: "DS1214", shortTitle: "DS1214", role: "Build",
+                provider: nil,
+                mark: balanceReadiness(LAAUsageCardModel.amount(provider: "opengateway", items: items, now: now)),
+                receives: "定型実装、テスト、コード監査（非機密）",
+                handsOff: "実装差分とテスト結果を04へ提出",
+                note: "保持なし（ZDR）経路。機密、Brain、認証情報は送らない。"
+            ),
+            review: LAAUsageRoutingNode(
+                id: .review, title: "ChatGPT Pro", shortTitle: "ChatGPT", role: "Review",
+                provider: "codex",
+                mark: readiness(remaining: lowestRemaining(windows("codex"))),
+                receives: "02と03の成果物、難所の相談",
+                handsOff: "検収結果と差し戻し点を01へ返却",
+                note: "GPT-6.3 Astra による独立レビュー。"
             )
-            let midY = rect.midY
-            let leftX = rect.minX + rect.width * leftTargetFraction
-            let rightX = rect.minX + rect.width * rightTargetFraction
-            let maxVertR = min(midY - rect.minY, rect.maxY - midY)
+        )
+    }
 
-            // Stem descending directly from the active card's bottom center.
-            p.move(to: CGPoint(x: stemX, y: rect.minY))
-            p.addLine(to: CGPoint(x: stemX, y: midY))
+    /// The pool keeps working while any routable seat has room, so 01 follows its best seat.
+    private static func healthiestGoogleSeat(items: [LAAUsageItem], priority: LAAUsagePriority?, now: Date) -> Double? {
+        LAAUsageCardModel.accounts(items).compactMap { item -> Double? in
+            guard let key = LAAWidgetUsageBuilder.googleAccountID(for: item.id),
+                  seatRole(accountKey: key, item: item, priority: priority) != .reserved else { return nil }
+            return lowestRemaining(LAAUsageCardModel.windows(
+                provider: "\(LAAWidgetUsageBuilder.googleGroup)-\(key)", item: item, now: now))
+        }.max()
+    }
 
-            // Draw each orthogonal r=8 branch cleanly regardless of whether targetX is left, right, or aligned with stemX.
-            for targetX in [leftX, rightX] {
-                let dx = targetX - stemX
-                if abs(dx) < 3 {
-                    p.move(to: CGPoint(x: stemX, y: midY))
-                    p.addLine(to: CGPoint(x: targetX, y: rect.maxY - 1))
-                } else {
-                    let r = min(cornerRadius, maxVertR, abs(dx) / 2)
-                    let sign: CGFloat = dx > 0 ? 1 : -1
-                    p.move(to: CGPoint(x: stemX, y: midY))
-                    p.addLine(to: CGPoint(x: targetX - sign * r, y: midY))
-                    p.addArc(
-                        tangent1End: CGPoint(x: targetX, y: midY),
-                        tangent2End: CGPoint(x: targetX, y: rect.maxY - 1),
-                        radius: r
-                    )
-                    p.addLine(to: CGPoint(x: targetX, y: rect.maxY - 1))
-                }
-                // Open arrowhead
-                p.move(to: CGPoint(x: targetX - 4, y: rect.maxY - 5.5))
-                p.addLine(to: CGPoint(x: targetX, y: rect.maxY - 1))
-                p.addLine(to: CGPoint(x: targetX + 4, y: rect.maxY - 5.5))
-            }
-            return p
+    private static func lowestRemaining(_ windows: [LAAUsageCardWindow]) -> Double? {
+        let periods = [LAAWidgetUsageBuilder.Period.fiveHour.rawValue, LAAWidgetUsageBuilder.Period.weekly.rawValue]
+        return windows.filter { periods.contains($0.id) }.compactMap(\.remainingPercent).min()
+    }
+
+    private static func readiness(remaining: Double?) -> LAAFlowMark {
+        guard let remaining else { return .unread }
+        switch LAAMeterLevel(remainingPercent: remaining) {
+        case .critical, .caution: return .attention
+        case .normal: return .active
+        case .unknown: return .unread
+        }
+    }
+
+    private static func balanceReadiness(_ balance: LAAUsageCardWindow) -> LAAFlowMark {
+        guard balance.amount != nil else { return .unread }
+        switch LAAMeterLevel(remaining: balance.fraction) {
+        case .critical, .caution: return .attention
+        case .normal, .unknown: return .active
         }
     }
 }
@@ -562,25 +328,18 @@ struct LAAReserveIsolationRule: View {
     }
 }
 
-// MARK: - 1-Card-1-Role Meter Routing Flow View
+// MARK: - Routing diamond
 
-/// Public-launch-grade 1-Card-1-Role meter routing architecture diagram sitting directly on paper
-/// (`LAAColor.background`) with top/bottom hairline rules (zero nested cards, single teal focal node).
+/// The routing diamond on paper between two hairlines, with its inline inspector below.
 struct LAAUsageRoutingFlowView: View {
     let pipeline: LAAUsageRoutingPipeline
     @Binding var selectedNodeID: LAAUsageRoutingNodeID?
 
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.laaDesktop) private var desktop
-    @State private var nodeCenters: [LAAUsageRoutingNodeID: CGFloat] = [:]
 
-    private let flowSpace = "laa.usage.flow.grid"
-
-    private var wideLayout: Bool {
-        !typeSize.isAccessibilitySize && (desktop || sizeClass == .regular)
-    }
+    private var scale: CGFloat { LAAType.platformScale }
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpace.s12) {
@@ -589,16 +348,14 @@ struct LAAUsageRoutingFlowView: View {
 
             headerRow
 
-            if typeSize.isAccessibilitySize {
-                accessibilityStackLayout
-            } else if wideLayout {
-                widePipelineLayout
+            if LAAFlowMetrics.stacks(typeSize) {
+                stackLayout
             } else {
-                compactPipelineLayout
+                diamond
             }
 
-            if let selectedID = selectedNodeID {
-                inspector(for: pipeline.node(for: selectedID))
+            if let selectedNodeID {
+                inspector(for: pipeline.node(for: selectedNodeID))
                     .transition(.opacity)
             }
 
@@ -606,26 +363,22 @@ struct LAAUsageRoutingFlowView: View {
                 .accessibilityHidden(true)
         }
         .padding(.vertical, LAASpace.s4)
-        .coordinateSpace(name: flowSpace)
-        .onPreferenceChange(LAAFlowNodeCentersKey.self) { centers in
-            if centers != nodeCenters {
-                nodeCenters = centers
-            }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("laa.usage.routingFlow")
     }
+
+    // MARK: Header
 
     private var headerRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
                 sectionLabel
                 Spacer(minLength: LAASpace.s8)
-                legendRow
+                legend
             }
             VStack(alignment: .leading, spacing: LAASpace.s4) {
                 sectionLabel
-                legendRow
+                legend
             }
         }
     }
@@ -638,294 +391,93 @@ struct LAAUsageRoutingFlowView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private var legendRow: some View {
+    private var legend: some View {
         HStack(spacing: LAASpace.s12) {
-            legendItem(tone: .active, label: "Active")
-            legendItem(tone: .overflow, label: "Overflow")
-            legendItem(tone: .reserved, label: "Reserved 0%")
-        }
-    }
-
-    private func legendItem(tone: LAAUsageRoutingTone, label: String) -> some View {
-        HStack(spacing: LAASpace.s4) {
-            statusGlyph(for: tone, onFocal: false)
-            Text(verbatim: label)
-                .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                .foregroundStyle(LAAColor.secondaryText)
-                .lineLimit(1)
+            ForEach([LAAFlowMark.active, .attention, .unread], id: \.self) { mark in
+                HStack(spacing: LAASpace.s4) {
+                    LAAFlowMarkView(mark: mark)
+                    Text(verbatim: LAAUsageRoutingNode.stateLabel(mark))
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
+                        .lineLimit(1)
+                }
+            }
         }
     }
 
     // MARK: Layouts
 
-    private var widePipelineLayout: some View {
-        let source = pipeline.activeDispatchSource
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                measuredRoleCard(pipeline.ultra1)
-                LAAFlowArrowConnector(axis: .horizontal, label: "Overflow")
-                measuredRoleCard(pipeline.proSub4)
-                LAAReserveIsolationRule(orientation: .vertical)
-                    .frame(height: 84)
-                    .padding(.horizontal, LAASpace.s4)
-                roleCard(pipeline.ultra2)
-            }
-
-            LAAOrthogonalForkRail(
-                color: LAAColor.link,
-                measuredStemX: nodeCenters[source],
-                fallbackStemFraction: LAAOrthogonalForkRail.fallbackFraction(for: source, wide: true)
-            )
-            .padding(.vertical, LAASpace.s4)
-
-            HStack(alignment: .top, spacing: LAASpace.s12) {
-                roleCard(pipeline.claudeMax)
-                roleCard(pipeline.zdrDS1214)
-            }
+    private var diamond: some View {
+        let scale = scale
+        return LAAFlowGraph(
+            idealWidth: LAAUsageRoutingGeometry.idealWidth * scale,
+            plan: { LAAUsageRoutingGeometry.plan(width: $0, scale: scale) }
+        ) {
+            ForEach(pipeline.allNodes) { nodeButton($0) }
         }
+        .frame(maxWidth: LAAUsageRoutingGeometry.maxWidth * scale, alignment: .leading)
     }
 
-    /// Compact iPhone layout (Iris H1): Active orchestration (`Ultra 1 -> Pro Sub4`) feeds
-    /// specialist execution (`Claude Max`, `ZDR DS1214`) directly from the active card's stem,
-    /// while `Ultra 2` sits below the dashed `RESERVE · 0% DRAIN` boundary with zero connectors
-    /// entering or leaving the reserve.
-    private var compactPipelineLayout: some View {
-        let source = pipeline.activeDispatchSource
-        return VStack(alignment: .leading, spacing: LAASpace.s8) {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                measuredRoleCard(pipeline.ultra1)
-                LAAFlowArrowConnector(axis: .horizontal, label: nil)
-                measuredRoleCard(pipeline.proSub4)
-            }
-
-            LAAOrthogonalForkRail(
-                color: LAAColor.link,
-                measuredStemX: nodeCenters[source],
-                fallbackStemFraction: LAAOrthogonalForkRail.fallbackFraction(for: source, wide: false)
-            )
-
-            HStack(alignment: .top, spacing: LAASpace.s8) {
-                roleCard(pipeline.claudeMax)
-                roleCard(pipeline.zdrDS1214)
-            }
-
-            LAAReserveIsolationRule(orientation: .horizontal)
-                .padding(.top, LAASpace.s4)
-
-            compactReserveStrip(pipeline.ultra2)
-        }
-    }
-
-    private var accessibilityStackLayout: some View {
-        VStack(alignment: .leading, spacing: LAASpace.s8) {
-            roleCard(pipeline.ultra1)
-            LAAFlowArrowConnector(axis: .vertical, label: "Overflow")
-                .padding(.leading, LAASpace.s16)
-            roleCard(pipeline.proSub4)
-
-            // Iris HF1: Detach specialists from Pro Sub4 so Pro Sub4 never appears to feed Claude Max;
-            // caption explicitly names the active dispatch origin (`From 01 Ultra 1`) above a short teal stem.
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                HStack(alignment: .center, spacing: LAASpace.s8) {
-                    Text(verbatim: pipeline.specialistSourceCaption)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
-                        .foregroundStyle(LAAColor.link)
+    /// Large text: the two parallel roles sit together, joined to 01 above and 04 below.
+    private var stackLayout: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            nodeButton(pipeline.primary, stack: .init(joinsAbove: false, joinsBelow: true))
+            LAAFlowStackConnector(step: 0)
+                .overlay(alignment: .leading) {
+                    Text(verbatim: "Parallel")
+                        .laaTextStyle(.note)
+                        .foregroundStyle(LAAColor.secondaryText)
                         .fixedSize()
-                    Rectangle()
-                        .fill(LAAColor.separator)
-                        .frame(height: LAAStroke.rule)
-                        .accessibilityHidden(true)
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        .padding(.leading, (LAAFlowMetrics.tile + LAASpace.s12) * scale)
                 }
-                LAAFlowArrowConnector(axis: .vertical, label: nil)
-                    .padding(.leading, LAASpace.s16)
-            }
-            .padding(.top, LAASpace.s8)
-
-            roleCard(pipeline.claudeMax)
-            roleCard(pipeline.zdrDS1214)
-            LAAReserveIsolationRule(orientation: .horizontal)
-                .padding(.top, LAASpace.s4)
-            roleCard(pipeline.ultra2)
+                .zIndex(-1)
+            nodeButton(pipeline.design, stack: .init(joinsAbove: true, joinsBelow: false))
+            nodeButton(pipeline.build, stack: .init(joinsAbove: false, joinsBelow: true))
+                .padding(.top, LAAFlowMetrics.rowGap * scale)
+            LAAFlowStackConnector(step: 1)
+                .zIndex(-1)
+            nodeButton(pipeline.review, stack: .init(joinsAbove: true, joinsBelow: false))
         }
     }
 
-    private func measuredRoleCard(_ node: LAAUsageRoutingNode) -> some View {
-        roleCard(node)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: LAAFlowNodeCentersKey.self,
-                        value: [node.id: proxy.frame(in: .named(flowSpace)).midX]
-                    )
-                }
-            }
-    }
-
-    // MARK: Single Role Cards (H4: >= 12pt unscaled text; H5: 1pt outer ring at 2pt offset on selected teal focal)
-
-    private func roleCard(_ node: LAAUsageRoutingNode) -> some View {
+    private func nodeButton(
+        _ node: LAAUsageRoutingNode,
+        stack: LAAFlowNodeStack? = nil
+    ) -> some View {
         let selected = selectedNodeID == node.id
-        let shape = RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-        let fillColor: Color = node.isFocal
-            ? LAAColor.ownBubble
-            : (selected ? LAAColor.selectionFill : LAAColor.surface)
-        let borderColor: Color = node.isFocal
-            ? LAAColor.ownBubble
-            : (selected ? LAAColor.link : LAAColor.separator)
-        let primaryInk: Color = node.isFocal ? LAAColor.ownBubbleText : LAAColor.text
-        let mutedInk: Color = node.isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.secondaryText
-        let numberInk: Color = node.isFocal ? LAAColor.ownBubbleText.opacity(0.84) : LAAColor.link
-
         return Button {
             LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
                 selectedNodeID = selected ? nil : node.id
             }
         } label: {
-            VStack(alignment: .leading, spacing: LAASpace.s8) {
-                HStack(alignment: .center, spacing: LAASpace.s4) {
-                    Text(verbatim: node.number)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
-                        .monospacedDigit()
-                        .foregroundStyle(numberInk)
-                    Text(verbatim: node.kicker)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                        .foregroundStyle(mutedInk)
-                        .lineLimit(1)
-                    Spacer(minLength: LAASpace.s4)
-                    statusGlyph(for: node.tone, onFocal: node.isFocal)
-                }
-
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    Text(verbatim: node.title)
-                        .laaFont(LAAComponentToken.ProviderCard.headerName, weight: .medium)
-                        .foregroundStyle(primaryInk)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(verbatim: node.roleTag)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .medium)
-                        .foregroundStyle(node.isFocal ? LAAColor.ownBubbleText : toneForeground(node.tone))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Rectangle()
-                    .fill(node.isFocal ? LAAColor.decorativeTan.opacity(0.75) : LAAColor.separator)
-                    .frame(height: LAAStroke.rule)
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
-                        Text(verbatim: node.metricPrimary)
-                            .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .medium)
-                            .monospacedDigit()
-                            .foregroundStyle(primaryInk)
-                            .fixedSize()
-                        if let secondary = node.metricSecondary {
-                            Spacer(minLength: LAASpace.s4)
-                            Text(verbatim: secondary)
-                                .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                                .monospacedDigit()
-                                .foregroundStyle(mutedInk)
-                                .fixedSize()
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: node.metricPrimary)
-                            .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .medium)
-                            .monospacedDigit()
-                            .foregroundStyle(primaryInk)
-                        if let secondary = node.metricSecondary {
-                            Text(verbatim: secondary)
-                                .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                                .monospacedDigit()
-                                .foregroundStyle(mutedInk)
-                        }
-                    }
+            LAAFlowNode(
+                number: node.number,
+                mark: node.mark,
+                title: node.title,
+                shortTitle: node.shortTitle,
+                detail: node.role,
+                isFocal: node.id == .primary,
+                artwork: node.provider == nil ? .icon : .mark,
+                isSelected: selected,
+                stack: stack
+            ) {
+                if let provider = node.provider {
+                    LAAUsageProviderMark(provider: provider, size: LAAFlowMetrics.iconSize * scale)
+                } else {
+                    LAAIconImage(.code, size: LAAFlowMetrics.iconSize * scale)
                 }
             }
-            .padding(LAASpace.s12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(fillColor, in: shape)
-            .overlay {
-                shape.strokeBorder(borderColor, lineWidth: selected && !node.isFocal ? LAAStroke.ruleStrong : LAAStroke.rule)
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                if selected && node.isFocal {
-                    RoundedRectangle(cornerRadius: LAARadius.medium + 2, style: .continuous)
-                        .strokeBorder(LAAColor.link, lineWidth: LAAStroke.rule)
-                        .padding(-3)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
         }
         .buttonStyle(LAATactilePressButtonStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "\(node.number) \(node.title), \(node.roleTag)"))
-        .accessibilityValue(Text(verbatim: [node.metricPrimary, node.metricSecondary].compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(Text(verbatim: "\(node.number) \(node.title), \(node.role)"))
+        .accessibilityValue(Text(verbatim: node.stateLabel))
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("laa.usage.flow.\(node.id.rawValue)")
     }
 
-    /// Compact horizontal reserve strip on iPhone placed cleanly below the specialist lane
-    /// so zero routing arrows enter or exit the 0% drain vault.
-    private func compactReserveStrip(_ node: LAAUsageRoutingNode) -> some View {
-        let selected = selectedNodeID == node.id
-        let shape = RoundedRectangle(cornerRadius: LAARadius.medium, style: .continuous)
-        return Button {
-            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
-                selectedNodeID = selected ? nil : node.id
-            }
-        } label: {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                Text(verbatim: node.number)
-                    .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .semibold)
-                    .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
-                statusGlyph(for: node.tone, onFocal: false)
-                Text(verbatim: node.title)
-                    .laaFont(LAAComponentToken.ProviderCard.headerName, weight: .medium)
-                    .foregroundStyle(LAAColor.text)
-                Text(verbatim: node.roleTag)
-                    .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .medium)
-                    .foregroundStyle(LAAColor.secondaryText)
-                    .padding(.horizontal, LAASpace.s8)
-                    .padding(.vertical, 2)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
-                            .strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule)
-                    }
-                Spacer(minLength: LAASpace.s4)
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(verbatim: node.metricPrimary)
-                        .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .medium)
-                        .monospacedDigit()
-                        .foregroundStyle(LAAColor.text)
-                    if let secondary = node.metricSecondary {
-                        Text(verbatim: secondary)
-                            .laaFont(LAAComponentToken.ProviderCard.windowLabel)
-                            .monospacedDigit()
-                            .foregroundStyle(LAAColor.secondaryText)
-                    }
-                }
-            }
-            .padding(.horizontal, LAASpace.s12)
-            .padding(.vertical, LAASpace.s8)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
-            .background(selected ? LAAColor.selectionFill : LAAColor.surface, in: shape)
-            .overlay {
-                shape.strokeBorder(selected ? LAAColor.link : LAAColor.separator, lineWidth: selected ? LAAStroke.ruleStrong : LAAStroke.rule)
-                    .allowsHitTesting(false)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(LAATactilePressButtonStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "\(node.number) \(node.title), \(node.roleTag)"))
-        .accessibilityValue(Text(verbatim: [node.metricPrimary, node.metricSecondary].compactMap { $0 }.joined(separator: ", ")))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("laa.usage.flow.\(node.id.rawValue)")
-    }
-
-    // MARK: Inline Paper Inspector (Zero Nested Cards)
+    // MARK: Inspector
 
     private func inspector(for node: LAAUsageRoutingNode) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
@@ -936,8 +488,8 @@ struct LAAUsageRoutingFlowView: View {
                     .laaTextStyle(.secondary)
                     .fontWeight(.semibold)
                     .foregroundStyle(LAAColor.text)
-                Text(verbatim: node.allocationLabel)
-                    .laaFont(LAAComponentToken.ProviderCard.windowLabel)
+                Text(verbatim: node.role)
+                    .laaTextStyle(.note)
                     .foregroundStyle(LAAColor.link)
                 Spacer(minLength: LAASpace.s4)
                 Button {
@@ -956,18 +508,19 @@ struct LAAUsageRoutingFlowView: View {
                 .accessibilityLabel(Text(verbatim: "Close"))
             }
 
-            handoffRow(label: "受ける", value: node.receivesJa)
-            handoffRow(label: "渡す", value: node.handsOffJa)
+            handoffRow(label: "受ける", value: node.receives)
+            handoffRow(label: "渡す", value: node.handsOff)
 
             HStack(alignment: .top, spacing: LAASpace.s8) {
                 Rectangle()
-                    .fill(node.tone == .reserved ? LAAColor.decorativeTan : LAAColor.attention)
-                    .frame(width: 2)
-                Text(verbatim: node.boundaryJa)
+                    .fill(LAAColor.decorativeTan)
+                    .frame(width: LAAStroke.ruleStrong)
+                Text(verbatim: node.note)
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.top, LAASpace.s4)
         }
         .accessibilityElement(children: .contain)
@@ -977,69 +530,15 @@ struct LAAUsageRoutingFlowView: View {
     private func handoffRow(label: String, value: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
             Text(verbatim: label)
-                .laaFont(LAAComponentToken.ProviderCard.windowLabel, weight: .medium)
+                .laaTextStyle(.note)
+                .fontWeight(.medium)
                 .foregroundStyle(LAAColor.link)
-                .frame(width: 44, alignment: .leading)
+                .fixedSize()
+                .frame(minWidth: 44, alignment: .leading)
             Text(verbatim: value)
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    // MARK: Shape-Coded State Glyphs (Color Never Alone)
-
-    @ViewBuilder
-    private func statusGlyph(for tone: LAAUsageRoutingTone, onFocal: Bool) -> some View {
-        let color: Color = onFocal ? LAAColor.ownBubbleText : toneForeground(tone)
-        switch tone {
-        case .active:
-            Circle()
-                .fill(color)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-        case .overflow:
-            Circle()
-                .strokeBorder(color, lineWidth: 1.5)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-        case .reserved:
-            Rectangle()
-                .strokeBorder(color, lineWidth: 1.5)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-        case .caution, .critical:
-            TriangleShape()
-                .fill(color)
-                .frame(width: 8, height: 7)
-                .accessibilityHidden(true)
-        case .unknown:
-            Circle()
-                .strokeBorder(LAAColor.secondaryText, lineWidth: 1.5)
-                .frame(width: 7, height: 7)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func toneForeground(_ tone: LAAUsageRoutingTone) -> Color {
-        switch tone {
-        case .active: LAAColor.link
-        case .overflow: LAAColor.secondaryText
-        case .reserved: LAAColor.secondaryText
-        case .caution: LAAColor.caution
-        case .critical: LAAColor.critical
-        case .unknown: LAAColor.secondaryText
-        }
-    }
-
-    private struct TriangleShape: Shape {
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            p.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-            p.closeSubpath()
-            return p
         }
     }
 }

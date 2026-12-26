@@ -82,8 +82,13 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
         let compute = app.buttons["work.sessions.compute"].firstMatch
         XCTAssertTrue(reviewer.waitForExistence(timeout: 20))
         XCTAssertTrue(compute.waitForExistence(timeout: 5))
-        XCTAssertLessThan(abs(reviewer.frame.midY - compute.frame.midY), 8,
-                          "Veritas and Compute must share one row")
+        #if !targetEnvironment(macCatalyst)
+        let swarms = app.buttons["work.sessions.pipeline.swarms"].firstMatch
+        XCTAssertTrue(swarms.waitForExistence(timeout: 5))
+        XCTAssertLessThan(abs(reviewer.frame.midX - swarms.frame.midX), 8,
+                          "Veritas sits below Swarms in the same column")
+        XCTAssertGreaterThan(reviewer.frame.minY, swarms.frame.midY)
+        #endif
         XCTAssertGreaterThanOrEqual(reviewer.frame.height, 44)
         XCTAssertGreaterThanOrEqual(compute.frame.height, 44)
         capture(app, "failover-sessions-\(theme)")
@@ -155,7 +160,7 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
             let sheet = app.descendants(matching: .any)["work.sessions.compute.detail"].firstMatch
             XCTAssertTrue(sheet.waitForExistence(timeout: 10))
             XCTAssertTrue(app.staticTexts["Ultra 1"].firstMatch.waitForExistence(timeout: 5))
-            XCTAssertTrue(hasText(app, containing: "Now"), "priority Web Gemini should read Now")
+            XCTAssertTrue(hasText(app, containing: "WebGemini、稼働中"), "priority WebGemini should read as running")
             capture(app, "priority-google-sheet-light")
         }
 
@@ -212,8 +217,8 @@ final class LAAWorkSessionsUXCaptureUITests: XCTestCase {
         let compute = app.buttons["work.sessions.compute"].firstMatch
         XCTAssertTrue(reviewer.waitForExistence(timeout: 20))
         XCTAssertTrue(compute.waitForExistence(timeout: 5))
-        XCTAssertLessThanOrEqual(reviewer.frame.maxY, compute.frame.minY + 1,
-                                 "AX large text must stack Veritas above Google compute cell")
+        XCTAssertLessThanOrEqual(compute.frame.maxY, reviewer.frame.minY + 1,
+                                 "large text lists 02 Router above 04 Veritas")
         capture(app, "failover-ax-sessions-light")
 
         reviewer.tap()

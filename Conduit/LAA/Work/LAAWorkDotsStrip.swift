@@ -2,8 +2,8 @@
 import LAAKit
 import SwiftUI
 
-/// Compact, always-visible single-row read-only status strip for the two Dots
-/// seats (`Dots1` and `Dots2`), mounted in both iPhone and Mac Sessions headers.
+/// Stage 03 of the Sessions pipeline: running sessions and the two Dots seats as one button,
+/// whose sheet shows every running source.
 ///
 /// Polls `GET /v1/sessions/dots` independently of `GET /v1/sessions` using a
 /// conditional weak ETag so steady-state refreshes emit 304 and zero SwiftUI
@@ -11,24 +11,21 @@ import SwiftUI
 struct LAAWorkDotsStrip: View {
     let isVisible: Bool
     var refreshToken: Int = 0
-    var showTopRule: Bool = true
-    var pipelineCard: Bool = false
-    var pipelineFocal: Bool = false
+    var isFocal = false
     var runningSessions: [LAAWorkSession] = []
-    var runningCountOverride: Int? = nil
+    var compute: LAAReviewerSnapshot.Compute? = nil
     var hasLoadedSessions: Bool = true
-    var onActiveDotsCountChange: ((Int) -> Void)? = nil
+    /// Seats at work, or nil while they are unread.
+    var onLiveDotsCountChange: ((Int?) -> Void)? = nil
     var onOpenSession: ((String) -> Void)? = nil
     #if DEBUG
     var previewSnapshot: LAAWorkDotsSnapshot? = nil
     #endif
 
     @EnvironmentObject private var bridge: LAABridgeSession
-    @Environment(\.laaDesktop) private var desktop
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var poll = LAAWorkDotsPollState()
     @State private var ageSignature = ""
-    @State private var selectedSeat: LAAWorkDotsSeatID?
+    @State private var showingSheet = false
     @State private var pendingOpenSessionID: String?
 
     private var activeFixture: LAAWorkDotsSnapshot? {
@@ -56,63 +53,41 @@ struct LAAWorkDotsStrip: View {
         )
     }
 
-    private var runningCount: Int {
-        runningCountOverride ?? runningSessions.count
-    }
-
     var body: some View {
         let _ = ageSignature
-        let now = Date()
         let current = effectivePoll
-        let pro = LAAWorkDotsPresentation.display(seatID: .pro, poll: current, now: now)
-        let plus = LAAWorkDotsPresentation.display(seatID: .plus, poll: current, now: now)
         let metric = LAAWorkPipelinePresentation.swarms(
-            runningSessions: runningCount,
+            runningSessions: runningSessions.count,
             dotsPoll: current,
             hasLoadedSessions: hasLoadedSessions
         )
 
-        let activeDots = LAAWorkPipelinePresentation.activeDotsCount(in: current.snapshot) ?? 0
-
-        Group {
-            if pipelineCard {
-                pipelineCardView(metric: metric, pro: pro, plus: plus)
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    if showTopRule {
-                        Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
-                    }
-                    HStack(alignment: .center, spacing: 0) {
-                        seatCell(pro)
-                            .padding(.trailing, LAASpace.s8)
-                        Rectangle()
-                            .fill(LAAColor.separator)
-                            .frame(width: LAAStroke.rule, height: 28)
-                            .accessibilityHidden(true)
-                        seatCell(plus)
-                            .padding(.leading, LAASpace.s8)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
+        Button {
+            showingSheet = true
+        } label: {
+            LAAWorkPipelineNode(stage: .swarms, metric: metric, isFocal: isFocal, isSelected: showingSheet)
         }
-        .accessibilityElement(children: .contain)
+        .buttonStyle(LAATactileButtonStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text(verbatim: LAAWorkPipelineStage.swarms.desktopTitle))
         .accessibilityValue(Text(verbatim: metric.accessibilityValue))
-        .accessibilityIdentifier("work.sessions.dots")
-        .onChange(of: activeDots, initial: true) { _, nextCount in
-            onActiveDotsCountChange?(nextCount)
+        .accessibilityHint(Text(verbatim: "稼働状態の詳細を表示"))
+        .accessibilityIdentifier("work.sessions.pipeline.swarms")
+        .onChange(of: LAAWorkPipelinePresentation.liveDotsCount(in: current.snapshot), initial: true) { _, count in
+            onLiveDotsCountChange?(count)
         }
-        .sheet(item: $selectedSeat, onDismiss: {
+        .sheet(isPresented: $showingSheet, onDismiss: {
             if let sessionID = pendingOpenSessionID {
                 pendingOpenSessionID = nil
                 onOpenSession?(sessionID)
             }
-        }) { seatID in
+        }) {
             LAAWorkDotsDetailSheet(
-                selectedSeatID: seatID,
                 poll: effectivePoll,
                 runningSessions: runningSessions,
+                sessionsLoaded: hasLoadedSessions,
+                compute: compute,
                 onOpenSession: onOpenSession == nil ? nil : { sessionID in
                     pendingOpenSessionID = sessionID
                 }
@@ -140,92 +115,6 @@ struct LAAWorkDotsStrip: View {
             }
         }
     }
-
-    private func pipelineCardView(
-        metric: LAAWorkPipelineMetric,
-        pro: LAAWorkDotsSeatDisplay,
-        plus: LAAWorkDotsSeatDisplay
-    ) -> some View {
-        LAAWorkPipelineCardContent(stage: .swarms, metric: metric, desktop: desktop, isFocal: pipelineFocal)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-            .overlay {
-                HStack(spacing: 0) {
-                    pipelineSeatHitHalf(pro)
-                    pipelineSeatHitHalf(plus)
-                }
-            }
-            .laaWorkPipelineCard(tone: metric.tone, isFocal: pipelineFocal, isFocused: selectedSeat != nil)
-    }
-
-    private func pipelineSeatHitHalf(_ item: LAAWorkDotsSeatDisplay) -> some View {
-        Button {
-            selectedSeat = item.seatID
-        } label: {
-            Color.clear
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: item.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: item.accessibilityValue))
-        .accessibilityHint(Text(verbatim: "稼働状態の詳細を表示"))
-        .accessibilityIdentifier("work.sessions.dots.\(item.seatID.rawValue)")
-    }
-
-    private func seatCell(_ item: LAAWorkDotsSeatDisplay) -> some View {
-        Button {
-            selectedSeat = item.seatID
-        } label: {
-            HStack(alignment: .center, spacing: LAASpace.s8) {
-                LAAWorkStatusMark(status: item.mark)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: LAASpace.s4) {
-                        Text(verbatim: item.seatName)
-                            .laaTextStyle(.secondary)
-                            .fontWeight(.medium)
-                            .foregroundStyle(LAAColor.text)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: LAASpace.s4)
-                        Text(verbatim: item.compactStatusLabel)
-                            .laaTextStyle(.note)
-                            .fontWeight(.medium)
-                            .foregroundStyle(item.statusColor)
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                        if let age = item.ageLabel {
-                            Text(verbatim: age)
-                                .laaTextStyle(.note)
-                                .monospacedDigit()
-                                .foregroundStyle(LAAColor.secondaryText)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-                    Text(verbatim: item.compactSubtitle)
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, LAASpace.s4)
-            .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: item.accessibilityLabel))
-        .accessibilityValue(Text(verbatim: item.accessibilityValue))
-        .accessibilityHint(Text(verbatim: "稼働状態の詳細を表示"))
-        .accessibilityIdentifier("work.sessions.dots.\(item.seatID.rawValue)")
-    }
 }
 
 extension LAAWorkDotsSeatID: Identifiable {
@@ -233,16 +122,18 @@ extension LAAWorkDotsSeatID: Identifiable {
 }
 
 private struct LAAWorkDotsDetailSheet: View {
-    let selectedSeatID: LAAWorkDotsSeatID
     let poll: LAAWorkDotsPollState
-    var runningSessions: [LAAWorkSession] = []
+    let runningSessions: [LAAWorkSession]
+    let sessionsLoaded: Bool
+    let compute: LAAReviewerSnapshot.Compute?
     var onOpenSession: ((String) -> Void)?
 
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let now = Date()
-        let ordered: [LAAWorkDotsSeatID] = selectedSeatID == .pro ? [.pro, .plus] : [.plus, .pro]
+        let ds1214 = runningSessions.filter(LAAWorkSwarmSummary.isDS1214)
+        let others = runningSessions.filter { !LAAWorkSwarmSummary.isDS1214($0) }
 
         VStack(alignment: .leading, spacing: LAASpace.s16) {
             HStack(spacing: LAASpace.s12) {
@@ -250,7 +141,7 @@ private struct LAAWorkDotsDetailSheet: View {
                     Text(verbatim: "Active Swarms")
                         .laaTextStyle(.heading)
                         .foregroundStyle(LAAColor.text)
-                    Text(verbatim: "実行中のセッションと Dots1・Dots2 の稼働状態（読取専用）")
+                    Text(verbatim: "Sessions・Dots・WebGemini・DS1214・Colab の稼働状態（読取専用）")
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
                 }
@@ -259,12 +150,12 @@ private struct LAAWorkDotsDetailSheet: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpace.s16) {
-                    if !runningSessions.isEmpty {
-                        runningSessionsSection
-                    }
-                    ForEach(ordered) { seatID in
+                    LAAWorkLiveComputeBlock(compute: compute, now: now)
+                    sessionsSection("Running Sessions", others)
+                    ForEach([LAAWorkDotsSeatID.pro, .plus]) { seatID in
                         seatSection(LAAWorkDotsPresentation.display(seatID: seatID, poll: poll, now: now), now: now)
                     }
+                    sessionsSection("DS1214", ds1214)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -274,20 +165,20 @@ private struct LAAWorkDotsDetailSheet: View {
         .accessibilityIdentifier("work.sessions.dots.detail")
     }
 
-    private var runningSessionsSection: some View {
+    private func sessionsSection(_ title: String, _ sessions: [LAAWorkSession]) -> some View {
         VStack(alignment: .leading, spacing: LAASpace.s8) {
             Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                Text(verbatim: "Running Sessions")
+                Text(verbatim: title)
                     .laaTextStyle(.section)
                     .foregroundStyle(LAAColor.text)
                 Spacer(minLength: LAASpace.s8)
-                Text(verbatim: "\(runningSessions.count)")
+                Text(verbatim: sessionsLoaded ? "\(sessions.count)" : LAAWorkPipelineMetric.unread)
                     .laaTextStyle(.note)
                     .monospacedDigit()
-                    .foregroundStyle(LAAColor.link)
+                    .foregroundStyle(sessions.isEmpty ? LAAColor.secondaryText : LAAColor.link)
             }
-            ForEach(Array(runningSessions.prefix(5))) { session in
+            ForEach(Array(sessions.prefix(5))) { session in
                 let row = HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                     Text(verbatim: LAAShape.normal)
                         .laaTextStyle(.note)
@@ -351,6 +242,10 @@ private struct LAAWorkDotsDetailSheet: View {
                     .fontWeight(.medium)
                     .foregroundStyle(item.statusColor)
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: item.accessibilityLabel))
+            .accessibilityValue(Text(verbatim: item.accessibilityValue))
+            .accessibilityIdentifier("work.sessions.dots.\(item.seatID.rawValue)")
             Text(verbatim: item.detailSummary)
                 .laaTextStyle(.secondary)
                 .foregroundStyle(LAAColor.secondaryText)

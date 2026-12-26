@@ -87,26 +87,6 @@ enum LAAWorkComputePresentation {
         }
     }
 
-    static func arrowTarget(_ id: String) -> String {
-        switch normalizeAccount(id) {
-        case "ultra1": return "1"
-        case "ultra2": return "2"
-        case "pro": return "AI Pro"
-        case let other?: return other
-        case nil: return "—"
-        }
-    }
-
-    static func narrowArrowTarget(_ id: String) -> String {
-        switch normalizeAccount(id) {
-        case "ultra1": return "U1"
-        case "ultra2": return "U2"
-        case "pro": return "Pro"
-        case let other?: return other
-        case nil: return "—"
-        }
-    }
-
     private static func sortRank(_ id: String) -> Int {
         switch normalizeAccount(id) {
         case "ultra1": return 0
@@ -199,12 +179,7 @@ enum LAAWorkComputePresentation {
         }
         let preferred = effectivePreferred(google)
         let active = normalizeAccount(google.active)
-        if let preferred, let active, active != preferred {
-            return (
-                [segment(accountName(preferred), .secondaryText), segment(" → \(arrowTarget(active))", .text)],
-                [segment(shortAccountName(preferred), .secondaryText), segment(" → \(narrowArrowTarget(active))", .text)]
-            )
-        }
+        // During failover this names the seat in use; the sheet and VoiceOver explain the switch.
         if let active {
             return (
                 [segment(accountName(active), .text)],
@@ -279,22 +254,6 @@ enum LAAWorkComputePresentation {
         return result
     }
 
-    static func colabAccountValues(_ account: LAAReviewerSnapshot.Compute.Colab.Account,
-                                   colabFresh: Bool?) -> (activeLimit: String, balanceRate: String) {
-        if colabUnread(account, colabFresh: colabFresh) {
-            return ("—", "—")
-        }
-        let activeLimit = "\(account.active ?? 0)/\(account.limit ?? 0)"
-        var parts: [String] = []
-        if let balance = account.balance {
-            parts.append("\(balance.formatted(.number.precision(.fractionLength(0)))) CU")
-        }
-        if let rate = account.rate {
-            parts.append("\(rate.formatted(.number.precision(.fractionLength(0...2)))) CU/h")
-        }
-        return (activeLimit, parts.isEmpty ? "—" : parts.joined(separator: " · "))
-    }
-
     static func colabLLM(_ colab: LAAReviewerSnapshot.Compute.Colab?) -> (text: String, tone: LAAWorkTone) {
         guard colab?.fresh != false, let llm = colab?.llm else { return ("—", .secondaryText) }
         switch llm.state.lowercased() {
@@ -356,19 +315,6 @@ enum LAAWorkComputePresentation {
             }
         }
         return .idle
-    }
-
-    static func webStateLabel(_ account: LAAReviewerSnapshot.Compute.Web.Account?,
-                              webFresh: Bool? = true,
-                              now: Date) -> (text: String, tone: LAAWorkTone) {
-        switch webState(account, webFresh: webFresh, now: now) {
-        case .unreadable: return ("—", .secondaryText)
-        case .now: return ("Now", .link)
-        case .limited: return ("Limited", .text)
-        case .queued: return ("Queued", .secondaryText)
-        case let .age(age): return (age, .secondaryText)
-        case .idle: return ("Idle", .secondaryText)
-        }
     }
 
     static func webDetail(_ account: LAAReviewerSnapshot.Compute.Web.Account?,
@@ -630,34 +576,25 @@ struct LAAWorkComputeCell: View {
     var sessions: [LAAWorkSession] = []
     var listLoaded = true
     var now: Date = Date()
+    /// Draws stage 02 of the pipeline instead of the two-line cell.
     var pipelineCard = false
     var pipelineFocal = false
     @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.laaDesktop) private var desktop
     @State private var showingSheet = false
 
     private var header: LAAWorkComputeHeader {
         LAAWorkComputePresentation.header(compute: compute, now: now)
     }
 
-    private var pipelineMetric: LAAWorkPipelineMetric {
-        LAAWorkPipelinePresentation.router(compute: compute, now: now)
-    }
-
     var body: some View {
         Button { showingSheet = true } label: {
             Group {
                 if pipelineCard {
-                    LAAWorkPipelineCardContent(
+                    LAAWorkPipelineNode(
                         stage: .router,
-                        metric: pipelineMetric,
-                        desktop: desktop,
-                        isFocal: pipelineFocal
-                    )
-                    .laaWorkPipelineCard(
-                        tone: pipelineMetric.tone,
+                        metric: LAAWorkPipelinePresentation.router(compute: compute, now: now),
                         isFocal: pipelineFocal,
-                        isFocused: showingSheet
+                        isSelected: showingSheet
                     )
                 } else {
                     Group {
@@ -776,8 +713,8 @@ struct LAAWorkComputeCell: View {
 
 // MARK: - Google sheet
 
-/// Detail sheet for the compute cell: Google lead, AI Ultra seats, Colab
-/// quotas and Web Gemini accounts.
+/// Detail sheet for the compute cell: live Colab and WebGemini first, then the
+/// Google lead and the AI Ultra seats.
 struct LAAWorkGoogleSheet: View {
     let compute: LAAReviewerSnapshot.Compute?
     var sessions: [LAAWorkSession] = []
@@ -787,8 +724,6 @@ struct LAAWorkGoogleSheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     private var google: LAAReviewerSnapshot.Compute.Google? { compute?.google }
-    private var colab: LAAReviewerSnapshot.Compute.Colab? { compute?.colab }
-    private var web: LAAReviewerSnapshot.Compute.Web? { compute?.web }
 
     private let labelWidth: CGFloat = 56
 
@@ -802,10 +737,9 @@ struct LAAWorkGoogleSheet: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpace.s24) {
+                    LAAWorkLiveComputeBlock(compute: compute, now: now)
                     leadSection
                     googleSection
-                    colabSection
-                    webSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -945,140 +879,310 @@ struct LAAWorkGoogleSheet: View {
         }
         .accessibilityElement(children: .combine)
     }
+}
+
+// MARK: - Live compute
+
+/// What Colab and WebGemini are doing right now. Totals add only accounts that were read,
+/// and an unread source is never reported as 0 or resting.
+struct LAAWorkLiveCompute: Equatable, Sendable {
+    struct Headline: Equatable, Sendable {
+        let mark: LAAFlowMark
+        let text: String
+        let spoken: String
+
+        var color: Color {
+            switch mark {
+            case .active: LAAColor.link
+            case .unread: LAAColor.secondaryText
+            case .idle, .attention, .error: LAAColor.text
+            }
+        }
+    }
+
+    struct Colab: Equatable, Sendable {
+        struct Account: Equatable, Sendable, Identifiable {
+            let id: String
+            let name: String
+            /// Nil when the account was not read.
+            let vms: Int?
+            let limit: Int?
+            let rate: Double?
+            let balance: Double?
+
+            var mark: LAAFlowMark {
+                guard let vms else { return .unread }
+                return vms > 0 ? .active : .idle
+            }
+
+            var usage: String {
+                guard let vms else { return "未確認" }
+                return "\(vms)/\(limit.map(String.init) ?? LAAWorkPipelineMetric.unread)"
+            }
+        }
+
+        let accounts: [Account]
+        /// Running VMs, or nil when none were seen and an account is unread.
+        let vmCount: Int?
+        let rate: Double?
+        let balance: Double?
+
+        init(_ colab: LAAReviewerSnapshot.Compute.Colab?) {
+            accounts = LAAWorkComputePresentation.colabAccounts(colab).map { account in
+                let fresh = account.fresh ?? (colab?.fresh != false)
+                return Account(
+                    id: LAAWorkComputePresentation.normalizeAccount(account.id) ?? account.id,
+                    name: LAAWorkComputePresentation.accountName(account.id),
+                    vms: fresh ? account.active : nil,
+                    limit: account.limit,
+                    rate: fresh ? account.rate : nil,
+                    balance: fresh ? account.balance : nil
+                )
+            }
+            let read = accounts.compactMap(\.vms)
+            let total = read.reduce(0, +)
+            vmCount = total > 0 || (!accounts.isEmpty && read.count == accounts.count) ? total : nil
+            rate = Self.sum(accounts.map(\.rate))
+            balance = Self.sum(accounts.map(\.balance))
+        }
+
+        var headline: Headline {
+            guard let vmCount else { return Headline(mark: .unread, text: "Colab 未確認", spoken: "Colab、未確認") }
+            let left = balance.map(LAAWorkLiveCompute.units)
+            if vmCount > 0 {
+                return Headline(
+                    mark: .active,
+                    text: "Colab 稼働中 (\(vmCount) VM稼働)",
+                    spoken: "Colab、稼働中、\(vmCount) VM" + (left.map { "、残り\($0)" } ?? "")
+                )
+            }
+            return Headline(
+                mark: .idle,
+                text: "Colab 待機中 (0稼働" + (left.map { " · \($0)残" } ?? "") + ")",
+                spoken: "Colab、待機中" + (left.map { "、残り\($0)" } ?? "")
+            )
+        }
+
+        private static func sum(_ values: [Double?]) -> Double? {
+            let known = values.compactMap { $0 }
+            return known.isEmpty ? nil : known.reduce(0, +)
+        }
+    }
+
+    struct Web: Equatable, Sendable {
+        /// Nil when the source was not read.
+        let runningCount: Int?
+        let headline: Headline
+        let isLimited: Bool
+
+        init(_ web: LAAReviewerSnapshot.Compute.Web?) {
+            // Running and queued come from the job queue, so they hold for the whole source;
+            // the 24-hour count needs each account's own usage to be fresh.
+            let accounts = web?.fresh == false ? [] : web?.accounts ?? []
+            let read = accounts.filter { $0.fresh != false }
+            let running = accounts.compactMap(\.running).reduce(0, +)
+            let queued = accounts.compactMap(\.queued).reduce(0, +)
+            let limited = LAAWorkComputePresentation.webActiveAccount(web)?.limited == true
+            isLimited = limited && running == 0
+            if running > 0 {
+                runningCount = running
+                headline = Headline(mark: .active, text: "WebGemini 稼働中 (\(running)件実行)",
+                                    spoken: "WebGemini、稼働中、\(running)件実行")
+            } else if limited {
+                runningCount = 0
+                headline = Headline(mark: .attention, text: "WebGemini 上限", spoken: "WebGemini、上限に達しています")
+            } else if queued > 0 {
+                runningCount = 0
+                headline = Headline(mark: .idle, text: "WebGemini 順番待ち (\(queued)件)",
+                                    spoken: "WebGemini、順番待ち、\(queued)件")
+            } else if !read.isEmpty {
+                runningCount = 0
+                let submits = read.compactMap(\.submits24h).reduce(0, +)
+                headline = Headline(mark: .idle, text: "WebGemini 待機中 (24hで\(submits)件)",
+                                    spoken: "WebGemini、待機中、24時間で\(submits)件")
+            } else {
+                runningCount = nil
+                headline = Headline(mark: .unread, text: "WebGemini 未確認", spoken: "WebGemini、未確認")
+            }
+        }
+    }
+
+    let colab: Colab
+    let web: Web
+
+    init(compute: LAAReviewerSnapshot.Compute?) {
+        colab = Colab(compute?.colab)
+        web = Web(compute?.web)
+    }
+
+    static func units(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(0)))) CU"
+    }
+
+    static func hourly(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(0...2)))) CU/h"
+    }
+}
+
+/// First block of the Router and Swarms sheets. A running source is filled; a resting or
+/// unread one sits on paper under a hairline.
+struct LAAWorkLiveComputeBlock: View {
+    let compute: LAAReviewerSnapshot.Compute?
+    var now: Date = Date()
+
+    private var scale: CGFloat { LAAType.platformScale }
+
+    var body: some View {
+        let live = LAAWorkLiveCompute(compute: compute)
+        VStack(alignment: .leading, spacing: LAASpace.s12) {
+            panel(running: live.colab.headline.mark == .active) { colabPanel(live.colab) }
+            panel(running: live.web.headline.mark == .active) { webPanel(live.web) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("work.sessions.compute.live")
+    }
+
+    @ViewBuilder private func panel<Content: View>(
+        running: Bool, @ViewBuilder content: () -> Content
+    ) -> some View {
+        let stack = VStack(alignment: .leading, spacing: LAASpace.s8, content: content)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        if running {
+            stack
+                .padding(LAASpace.s16)
+                .background(LAAColor.selectionFill, in: RoundedRectangle(cornerRadius: LAARadius.selection, style: .continuous))
+        } else {
+            stack
+                .padding(.top, LAASpace.s12)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(LAAColor.separator).frame(height: LAAStroke.rule)
+                }
+        }
+    }
 
     // MARK: Colab
 
-    private var colabSection: some View {
-        let accounts = LAAWorkComputePresentation.colabAccounts(colab)
-        return VStack(alignment: .leading, spacing: LAASpace.s12) {
-            Text(verbatim: "Colab")
-                .laaTextStyle(.section).foregroundStyle(LAAColor.text)
-            if accounts.isEmpty {
-                Text(verbatim: "使用状況は確認できていません。")
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            } else {
-                ForEach(accounts) { account in colabAccountRow(account) }
+    @ViewBuilder private func colabPanel(_ colab: LAAWorkLiveCompute.Colab) -> some View {
+        headline(colab.headline, identifier: "work.sessions.compute.live.colab")
+        if colab.vmCount != nil {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s24) {
+                figure("消費", colab.rate.map(LAAWorkLiveCompute.hourly))
+                figure("残", colab.balance.map(LAAWorkLiveCompute.units))
             }
-            colabLLMRow
+        }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(colab.accounts) { accountRow($0) }
+            llmRow
         }
     }
 
-    private func colabAccountRow(_ account: LAAReviewerSnapshot.Compute.Colab.Account) -> some View {
-        let id = LAAWorkComputePresentation.normalizeAccount(account.id) ?? account.id
-        let values = LAAWorkComputePresentation.colabAccountValues(account, colabFresh: colab?.fresh)
-        let name = LAAWorkComputePresentation.accountName(account.id)
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                colabName(name)
-                colabQuota(values.activeLimit)
-                Spacer(minLength: LAASpace.s8)
-                colabBalance(values.balanceRate)
-            }
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                    colabName(name)
-                    Spacer(minLength: LAASpace.s4)
-                    colabQuota(values.activeLimit)
-                }
-                colabBalance(values.balanceRate)
-            }
+    private func figure(_ label: String, _ value: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+            Text(verbatim: label)
+                .laaTextStyle(.note).foregroundStyle(LAAColor.secondaryText)
+            Text(verbatim: value ?? LAAWorkPipelineMetric.unread)
+                .laaTextStyle(.body).fontWeight(.medium).monospacedDigit()
+                .foregroundStyle(LAAColor.text)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("work.sessions.compute.colab.\(id)")
     }
 
-    private func colabName(_ text: String) -> some View {
-        Text(verbatim: text).laaTextStyle(.body).fontWeight(.medium).foregroundStyle(LAAColor.text)
-            .fixedSize(horizontal: true, vertical: false)
+    private func accountRow(_ account: LAAWorkLiveCompute.Colab.Account) -> some View {
+        let costs = [account.rate.map(LAAWorkLiveCompute.hourly), account.balance.map(LAAWorkLiveCompute.units)]
+            .compactMap { $0 }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
+                accountUsage(account)
+                Spacer(minLength: LAASpace.s8)
+                accountCosts(costs)
+            }
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                accountUsage(account)
+                accountCosts(costs)
+            }
+            .padding(.vertical, LAASpace.s4)
+        }
+        .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumRowHeight, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("work.sessions.compute.colab.\(account.id)")
     }
 
-    private func colabQuota(_ text: String) -> some View {
-        Text(verbatim: text).laaTextStyle(.secondary).monospacedDigit().foregroundStyle(LAAColor.text)
-            .fixedSize(horizontal: true, vertical: false)
+    private func accountUsage(_ account: LAAWorkLiveCompute.Colab.Account) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+            Text(verbatim: account.name)
+                .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
+            LAAFlowMarkView(mark: account.mark)
+            Text(verbatim: account.usage)
+                .laaTextStyle(.secondary).monospacedDigit()
+                .foregroundStyle(account.vms == nil ? LAAColor.secondaryText : LAAColor.text)
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    private func colabBalance(_ text: String) -> some View {
-        Text(verbatim: text).laaTextStyle(.note).monospacedDigit()
-            .foregroundStyle(LAAColor.secondaryText)
-            .fixedSize(horizontal: true, vertical: false)
+    private func accountCosts(_ costs: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
+            ForEach(costs, id: \.self) { cost in
+                Text(verbatim: cost)
+                    .laaTextStyle(.note).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
     }
 
-    private var colabLLMRow: some View {
-        let llm = LAAWorkComputePresentation.colabLLM(colab)
+    private var llmRow: some View {
+        let llm = LAAWorkComputePresentation.colabLLM(compute?.colab)
         return HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
             Text(verbatim: "Colab LLM")
-                .laaTextStyle(.body).fontWeight(.medium).foregroundStyle(LAAColor.text)
+                .laaTextStyle(.secondary).fontWeight(.medium).foregroundStyle(LAAColor.text)
             Spacer(minLength: LAASpace.s8)
             Text(verbatim: llm.text)
                 .laaTextStyle(.note).monospacedDigit().foregroundStyle(llm.tone.color)
                 .multilineTextAlignment(.trailing)
         }
+        .frame(minHeight: LAASpacing.minimumRowHeight)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("work.sessions.compute.colab.llm")
     }
 
-    // MARK: Web Gemini
+    // MARK: WebGemini
 
-    private var webSection: some View {
-        let accounts = LAAWorkComputePresentation.webAccounts(web)
-        let active = LAAWorkComputePresentation.webActiveAccount(web)
-        let limitedNote = active?.limited == true && web?.fresh != false
-        return VStack(alignment: .leading, spacing: LAASpace.s12) {
-            Text(verbatim: "Web Gemini")
-                .laaTextStyle(.section).foregroundStyle(LAAColor.text)
-            if accounts.isEmpty {
-                Text(verbatim: "使用状況は確認できていません。")
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-            } else {
-                ForEach(accounts) { account in webAccountRow(account) }
-            }
-            if limitedNote {
-                Text(verbatim: LAAWorkComputePresentation.webLimitedNote)
-                    .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    @ViewBuilder private func webPanel(_ web: LAAWorkLiveCompute.Web) -> some View {
+        headline(web.headline, identifier: "work.sessions.compute.live.web")
+        if let detail = webDetail {
+            Text(verbatim: detail)
+                .laaTextStyle(.note).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if web.isLimited {
+            Text(verbatim: LAAWorkComputePresentation.webLimitedNote)
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func webAccountRow(_ account: LAAReviewerSnapshot.Compute.Web.Account) -> some View {
-        let id = LAAWorkComputePresentation.normalizeAccount(account.id) ?? account.id
-        let state = LAAWorkComputePresentation.webStateLabel(account, webFresh: web?.fresh, now: now)
-        let detail = LAAWorkComputePresentation.webDetail(account, webFresh: web?.fresh)
-        let name = LAAWorkComputePresentation.accountName(account.id)
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                webName(name)
-                webState(state.text, tone: state.tone)
-                Spacer(minLength: LAASpace.s8)
-                if let detail { webDetailText(detail) }
-            }
-            VStack(alignment: .leading, spacing: LAASpace.s4) {
-                HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
-                    webName(name)
-                    Spacer(minLength: LAASpace.s4)
-                    webState(state.text, tone: state.tone)
-                }
-                if let detail { webDetailText(detail) }
-            }
+    /// The account in use, what it did, and when it last sent something.
+    private var webDetail: String? {
+        guard let account = LAAWorkComputePresentation.webActiveAccount(compute?.web),
+              let detail = LAAWorkComputePresentation.webDetail(account, webFresh: compute?.web?.fresh) else { return nil }
+        var parts = [LAAWorkComputePresentation.accountName(account.id), detail]
+        if let sent = LAAWorkFreshness.date(account.lastSubmitAt) {
+            parts.append("\(LAAWorkComputePresentation.shortAge(now.timeIntervalSince(sent))) Ago")
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("work.sessions.compute.web.\(id)")
+        return parts.joined(separator: " · ")
     }
 
-    private func webName(_ text: String) -> some View {
-        Text(verbatim: text).laaTextStyle(.body).fontWeight(.medium).foregroundStyle(LAAColor.text)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func webState(_ text: String, tone: LAAWorkTone) -> some View {
-        Text(verbatim: text).laaTextStyle(.note).fontWeight(.medium).foregroundStyle(tone.color)
-            .fixedSize(horizontal: true, vertical: false)
-    }
-
-    private func webDetailText(_ text: String) -> some View {
-        Text(verbatim: text).laaTextStyle(.note).monospacedDigit()
-            .foregroundStyle(LAAColor.secondaryText)
-            .fixedSize(horizontal: true, vertical: false)
+    private func headline(_ headline: LAAWorkLiveCompute.Headline, identifier: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
+            LAAFlowMarkView(mark: headline.mark, size: 12)
+            Text(verbatim: headline.text)
+                .laaTextStyle(.heading).monospacedDigit()
+                .foregroundStyle(headline.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: headline.spoken))
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier(identifier)
     }
 }
 

@@ -4,3 +4,8 @@ Vendor/LAAKit/kit.lock.json:generic-api-key:20
 Vendor/LAAKit/kit.lock.json:generic-api-key:21
 Vendor/LAAKit/kit.lock.json:generic-api-key:22
 Vendor/LAAKit/SNAPSHOT.json:generic-api-key:64
+# Public SHA-256 design-token hash in vendored LAAKit (0.12.4, e552cf5ca900); not credentials.
+Vendor/LAAKit/kit.lock.json:generic-api-key:5
+Vendor/LAAKit/Sources/LAATokens/LAATokens.generated.swift:generic-api-key:11
+Vendor/laa-kit.pin.json:generic-api-key:3
+Vendor/LAAKit/SNAPSHOT.json:generic-api-key:90

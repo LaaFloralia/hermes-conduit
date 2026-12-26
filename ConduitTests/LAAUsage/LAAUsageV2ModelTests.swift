@@ -159,25 +159,27 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertFalse(apiSlot.showsInWidget)
     }
 
-    /// Owner, 2026-12-18 / 2026-12-20: active services (AI Ultra, ChatGPT Pro,
-    /// Claude Max, ChatGPT Plus, AI Ultra (Others), Muse, DeepInfra, Refuseless)
-    /// render as active cards; Claude API folds into On Hold; OpenCode Go and
+    /// Owner, 2026-12-26: active services (AI Ultra, ChatGPT Pro, Claude Max,
+    /// ChatGPT Plus, AI Ultra (Others), Muse, OpenGateway, Refuseless) render as
+    /// active cards; Claude API folds into On Hold; OpenCode Go, DeepInfra, and
     /// retired providers stay out of Usage cards.
     func testEveryServiceIsACardAndTheRetiredOnesAreGone() {
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetSlots.map(\.provider), ["google-ai-pro", "codex", "claude"])
         XCTAssertEqual(LAAWidgetUsageBuilder.cardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "DeepInfra", "Refuseless", "Claude API"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "Refuseless", "Claude API"])
         XCTAssertEqual(LAAWidgetUsageBuilder.activeCardSlots.map(\.name),
-                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "DeepInfra", "Refuseless"])
+                       ["AI Ultra", "ChatGPT Pro", "Claude Max", "ChatGPT Plus", "AI Ultra (Others)", "Muse", "OpenGateway", "Refuseless"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.provider),
                        ["claude-api"])
         XCTAssertEqual(LAAWidgetUsageBuilder.onHoldCardSlots.map(\.name),
                        ["Claude API"])
         XCTAssertEqual(LAAHeldServicesCopy.sectionTitle, "On Hold")
-        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific", "opencode-go"].contains($0.provider) })
+        XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { ["liquid", "deepseek", "magnific", "opencode-go", "deepinfra"].contains($0.provider) })
         XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("magnific"))
         XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("opencode-go"))
+        XCTAssertFalse(WidgetUsageSnapshot.shownProviders.contains("deepinfra"))
         XCTAssertNil(LAAUsageGroup(id: "provider.magnific", label: "Magnific", items: []).serviceURL)
+        XCTAssertNil(LAAUsageGroup(id: "provider.deepinfra", label: "DeepInfra", items: []).serviceURL)
         XCTAssertFalse(LAAWidgetUsageBuilder.slots.contains { $0.name.contains("Gemini") || $0.name.contains("(laalabx)") })
         XCTAssertEqual(LAAWidgetUsageBuilder.widgetRows.map(\.label),
                        ["AI Ultra 5h", "AI Ultra 7d", "AI Ultra 2 5h", "AI Ultra 2 7d", "ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"])
@@ -518,26 +520,6 @@ final class LAAUsageV2ModelTests: XCTestCase {
         XCTAssertEqual(configuredRefuseless.amount, "$12.50")
         XCTAssertEqual(try XCTUnwrap(configuredRefuseless.amountFraction), 0.625, accuracy: 0.001)
         XCTAssertNil(configuredRefuseless.unreadLabel)
-
-        // Active DeepInfra prepaid balance ($20.00 grant, periodic /payment/checklist fetch, Auto Top-Up OFF).
-        let deepinfraItems = try F.decode([
-            ["id": "provider.deepinfra.balance", "kind": "balance", "label": "DeepInfra", "value": 9.52, "unit": "usd",
-             "source": "codexbar-usage-proxy", "observedAt": F.iso(-60), "availability": "available",
-             "stale": false, "estimated": false, "expired": false,
-             "detail": ["sourceKind": "live", "grantedAmount": 20.0]],
-        ])
-        let deepinfra = LAAUsageCardModel.amount(provider: "deepinfra", items: deepinfraItems, now: now)
-        XCTAssertEqual(deepinfra.amount, "$9.52")
-        XCTAssertEqual(try XCTUnwrap(deepinfra.amountFraction), 0.476, accuracy: 0.001)
-        XCTAssertNil(deepinfra.unreadLabel)
-
-        let deepinfraDown = try F.decode([
-            ["id": "provider.deepinfra.balance", "kind": "balance", "label": "DeepInfra", "value": NSNull(), "unit": "usd",
-             "source": "codexbar-usage-proxy", "observedAt": NSNull(), "availability": "unavailable",
-             "stale": false, "estimated": false, "expired": false, "nullReason": "fetch_failed"],
-        ])
-        let deepinfraUnavailable = LAAUsageCardModel.amount(provider: "deepinfra", items: deepinfraDown, now: now)
-        XCTAssertNil(deepinfraUnavailable.amount, "unavailable DeepInfra balance is unknown, never $0")
     }
 
     func testCardWindows() throws {

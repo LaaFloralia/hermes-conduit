@@ -5,10 +5,9 @@ import UIKit
 import XCTest
 @testable import Conduit
 
-/// Cross-surface PNG snapshot renderer for Iris's final `component.roleFlow` visual review
-/// covering Work (5-card Z-flow / Mac single row), Usage (Ultra 1 active -> Pro Sub4 overflow /
-/// Ultra 2 permanent 0% reserve + Claude Max & ZDR DS1214), and Today (Schedule flow + ruled
-/// Payments and Routine figures).
+/// Cross-surface PNG snapshot renderer for Iris's `component.roleFlow` visual review: Work (five
+/// stages as a serpentine or a Mac row, and the live compute sheet), Usage (the four-role diamond)
+/// and Today (Schedule flow plus the ruled Payments and Routine figures).
 ///
 /// Writes PNGs to `LAA_CAPTURE_SHOTS_DIR` (default `/tmp/laa-card-flow-renders`) and attaches
 /// every image to the XCTest result bundle.
@@ -23,7 +22,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         return URL(fileURLWithPath: "/tmp/laa-card-flow-renders", isDirectory: true)
     }
 
-    // MARK: - Work (5 PNGs)
+    // MARK: - Work (7 PNGs)
 
     func testWorkCardFlowSnapshots() throws {
         let decisions = [
@@ -166,6 +165,10 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         try capture(makeView(true), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "work-1280-light")
         try capture(makeView(true), size: CGSize(width: 1280, height: 800), desktop: true, style: .dark, name: "work-1280-dark")
         try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .xxxLarge, name: "work-390-largetext")
+
+        let sheet = AnyView(LAAWorkGoogleSheet(compute: alignedCompute, sessions: reviewerLaunch.sessions, now: fixedNow))
+        try capture(sheet, size: CGSize(width: 390, height: 844), desktop: false, style: .light, name: "work-live-390-light")
+        try capture(sheet, size: CGSize(width: 390, height: 844), desktop: false, style: .dark, name: "work-live-390-dark")
     }
 
     // MARK: - Usage (5 PNGs)
@@ -177,6 +180,8 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
             googleUsageRow("sub4", active: false, fiveHour: 100, weekly: 95),
             googleUsageRow("ultra2", active: false, fiveHour: 100, weekly: 100),
             claudeUsageRow(fiveHour: 94, weekly: 91),
+            claudeUsageRow(fiveHour: 100, weekly: 88)
+                .merging(["id": "provider.codex.quota", "label": "Codex"]) { _, new in new },
             openGatewayUsageRow(balance: 9.53),
         ])
         let pipeline = LAAUsageRoutingModel.buildPipeline(items: items, priority: priority, now: fixedNow)
@@ -189,7 +194,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
                         .foregroundStyle(LAAColor.text)
                     LAAUsageRoutingFlowView(
                         pipeline: pipeline,
-                        selectedNodeID: .constant(.ultra1)
+                        selectedNodeID: .constant(.design)
                     )
                 }
                 .padding(.horizontal, desktop ? LAASpacing.x3 : LAASpacing.horizontal)

@@ -2146,16 +2146,15 @@ final class LAAWorkTests: XCTestCase {
             googleAccount("ultra1", weekly: 0), googleAccount("ultra2"),
         ])
         let failoverHeader = LAAWorkComputePresentation.googleHeader(failover)
-        XCTAssertEqual(failoverHeader.full.map(\.text).joined(), "Ultra 1 → 2")
-        XCTAssertEqual(failoverHeader.narrow.map(\.text).joined(), "U1 → U2")
-        XCTAssertEqual(failoverHeader.full.first?.tone, .secondaryText)
+        XCTAssertEqual(failoverHeader.full.map(\.text).joined(), "Ultra 2")
+        XCTAssertEqual(failoverHeader.narrow.map(\.text).joined(), "U2")
         XCTAssertEqual(failoverHeader.full.last?.tone, .text)
 
         let pro = googleCompute(preferred: "ultra1", active: "pro", accounts: [
             googleAccount("ultra1"), googleAccount("pro"),
         ])
-        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(pro).full.map(\.text).joined(), "Ultra 1 → AI Pro")
-        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(pro).narrow.map(\.text).joined(), "U1 → Pro")
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(pro).full.map(\.text).joined(), "AI Pro")
+        XCTAssertEqual(LAAWorkComputePresentation.googleHeader(pro).narrow.map(\.text).joined(), "Pro")
 
         let priority = googleCompute(preferred: "ultra1", active: "ultra1", accounts: [
             googleAccount("ultra1"), googleAccount("ultra2"),
@@ -2309,8 +2308,8 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(visible.map(\.id), ["ultra1", "sub4"])
         XCTAssertEqual(visible.map { LAAWorkComputePresentation.accountName($0.id) }, ["Ultra 1", "AI Pro"])
         let header = LAAWorkComputePresentation.googleHeader(proActive)
-        XCTAssertEqual(header.full.map(\.text).joined(), "Ultra 1 → AI Pro")
-        XCTAssertEqual(header.narrow.map(\.text).joined(), "U1 → Pro")
+        XCTAssertEqual(header.full.map(\.text).joined(), "AI Pro")
+        XCTAssertEqual(header.narrow.map(\.text).joined(), "Pro")
         let words = LAAWorkComputePresentation.googleStatusWords(
             accountId: "pro", active: "pro", preferred: "ultra1", account: googleAccount("sub4"))
         XCTAssertEqual(words.map(\.text), ["In Use"])
@@ -2331,9 +2330,6 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(
             LAAWorkComputePresentation.colabSegments(colab, narrow: true).map(\.text).joined(),
             "Colab U1 2 · U2 3")
-        let values = LAAWorkComputePresentation.colabAccountValues(colab.accounts[0], colabFresh: true)
-        XCTAssertEqual(values.activeLimit, "2/5")
-        XCTAssertEqual(values.balanceRate, "1,799 CU · 2.43 CU/h")
         XCTAssertEqual(LAAWorkComputePresentation.colabLLM(colab).text, "Running · A100 · Ultra 1")
         XCTAssertEqual(LAAWorkComputePresentation.colabLLM(colab).tone, .link)
         let activeLLM = LAAReviewerSnapshot.Compute.Colab(
@@ -2360,7 +2356,6 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(
             LAAWorkComputePresentation.colabSegments(unread, narrow: false).map(\.text).joined(),
             "Colab U1 — · U2 3/5")
-        XCTAssertEqual(LAAWorkComputePresentation.colabAccountValues(unread.accounts[0], colabFresh: true).activeLimit, "—")
         XCTAssertEqual(LAAWorkComputePresentation.colabLLM(unread).text, "Stopped")
 
         let full = LAAReviewerSnapshot.Compute.Colab(
@@ -2448,8 +2443,8 @@ final class LAAWorkTests: XCTestCase {
             ])
         )
         let header = LAAWorkComputePresentation.header(compute: compute, now: now)
-        XCTAssertEqual(header.googleFull.map(\.text).joined(), "Ultra 1 → 2")
-        XCTAssertEqual(header.googleNarrow.map(\.text).joined(), "U1 → U2")
+        XCTAssertEqual(header.googleFull.map(\.text).joined(), "Ultra 2")
+        XCTAssertEqual(header.googleNarrow.map(\.text).joined(), "U2")
         XCTAssertEqual(header.webFull, "Web 19h")
         XCTAssertEqual(header.colabFull.map(\.text).joined(), "Colab U1 2/5 · U2 3/5")
         XCTAssertEqual(header.colabNarrow.map(\.text).joined(), "Colab U1 2 · U2 3")
@@ -2707,7 +2702,7 @@ final class LAAWorkTests: XCTestCase {
         XCTAssertEqual(failover.snapshot.compute?.google?.active, "ultra2")
         XCTAssertEqual(LAAWorkReviewerCopy.refsUnderReview(failover.sessions), ["S12", "S15"])
         let failoverHeader = LAAWorkComputePresentation.header(compute: failover.snapshot.compute, now: now)
-        XCTAssertEqual(failoverHeader.googleFull.map(\.text).joined(), "Ultra 1 → 2")
+        XCTAssertEqual(failoverHeader.googleFull.map(\.text).joined(), "Ultra 2")
         XCTAssertEqual(failoverHeader.webFull, "Web 19h")
         XCTAssertEqual(failoverHeader.colabFull.map(\.text).joined(), "Colab U1 2/5 · U2 3/5")
         XCTAssertEqual(LAAWorkComputePresentation.sessionsRow(failover.sessions, account: "ultra2", listLoaded: true), "Sessions 12")
