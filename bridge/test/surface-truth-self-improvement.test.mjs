@@ -1218,6 +1218,33 @@ test('MAC_APP_RE ignores bare Mac mini execution-host/non-app references while e
   assert.equal(verified.ok, true);
 });
 
+test('Mac delivery exclusions apply only to the excluded phrase, not other delivery requests', () => {
+  for (const text of [
+    'Mac配信は対象外。',
+    '実アプリ配信・TestFlightアップロード・Mac配信は対象外。',
+    'Mac版の配信は不要。',
+    'Mac miniへの配信を除く。',
+  ]) {
+    const result = evaluateSurfaceTruth({ originalTexts: [text], evidenceTexts: ['unit tests passed'] });
+    assert.deepEqual(result.required, [], text);
+    assert.equal(result.ok, true, text);
+  }
+  const iosOnly = extractRequestedSurfaces(['Mac配信は対象外。iPhone TestFlightへ配信する。']);
+  assert.deepEqual(iosOnly.map((s) => s.surface), ['ios_testflight']);
+
+  for (const text of [
+    'Mac配信は対象外だが、Mac miniへ配信する。',
+    'Mac版を配信する。別アプリのMac配信は対象外。',
+    'Macは不要、ただしMac miniへ配信する。',
+    'Mac配信は対象外ではない。',
+    'Mac配信は対象外にしない。',
+  ]) {
+    const result = evaluateSurfaceTruth({ originalTexts: [text], evidenceTexts: ['unit tests passed'] });
+    assert.equal(result.ok, false, text);
+    assert.ok(result.failures.some((f) => f.code === 'surface_truth_mac_unverified'), text);
+  }
+});
+
 test('Surface-Truth meta-specification sentences about surface-truth.mjs regexes/tests do not self-deadlock while mixed delivery requests stay enforced', () => {
   // Exact req_c790353428f4 Bridge meta-requirement must NOT self-trigger mac_app.
   const bridgeMetaReq = {

@@ -90,6 +90,9 @@ const IOS_TESTFLIGHT_RE = new RegExp([
   `(?<![\\w/.-])iOS(?:版|配信(?!契約|設定|仕様|方針|ポリシー|ルール|文書|ドキュメント|台帳|ワークフロー)|優先|最優先|ビルド|(?![\\w/-]|\\.\\w|\\s*(?:の)?${IOS_CONTRACT_NOUN_JP}|\\s+${IOS_CONTRACT_NOUN_EN}\\b))`,
   'iPhone(?:版|優先|最優先|実機|配信)',
 ].join('|'), 'iu');
+// Strip only the excluded target, not a separate Mac delivery in the same request.
+// Require an exclusion ending so e.g. 「Mac配信は対象外ではない」 still needs proof.
+const MAC_DELIVERY_EXCLUSION_RE = /Mac(?:[ \t]*(?:mini|Book|Catalyst))?版?(?:(?:[ \t]*(?:への|へ|に|の))?[ \t]*配信)?(?:[ \t]*[はもを])?[ \t]*(?:不要|対象外|除く)(?=[ \t]*(?:$|[。！？、，,;；\r\n）)」]|だが|です|とする|とし[、て]))/giu;
 // Match actual Mac app delivery/build/install/signing/notarization/placement/.app contexts —
 // never bare hardware execution-host references like "Mac miniで取得・実測",
 // Mac Catalyst unit-test-only tasks, or web `.app` domains (`beautifuldecks.app`, `vercel.app`).
@@ -531,8 +534,9 @@ export function extractRequestedSurfaces(originalTexts = []) {
     });
   }
 
-  const macLiveDeployRequired = !isDrivePrototypeStorage || LIVE_MAC_DEPLOY_RE.test(combined);
-  if (macLiveDeployRequired && MAC_APP_RE.test(combined) && !/Mac(?:は)?(?:不要|対象外|除く)/u.test(combined)) {
+  const macText = combined.replace(MAC_DELIVERY_EXCLUSION_RE, ' ');
+  const macLiveDeployRequired = !isDrivePrototypeStorage || LIVE_MAC_DEPLOY_RE.test(macText);
+  if (macLiveDeployRequired && MAC_APP_RE.test(macText)) {
     surfaces.push({
       surface: 'mac_app',
       label: 'Mac mini signed/notarized app installation & readback',
