@@ -4,6 +4,9 @@ import SwiftUI
 #if canImport(UIKit) && !os(watchOS)
 import UIKit
 #endif
+#if DEBUG
+import os
+#endif
 
 // MARK: - Pull to refresh with an assigned employee mascot
 //
@@ -77,6 +80,9 @@ public enum LAAStaffRefreshMotion {
     public static let shortestStay = 1.15
     /// Pull distance in points required to commit a manual pull-down refresh (WKWebView / custom shells).
     public static let pullThreshold: CGFloat = 68
+    /// Pull distance in points at which the native bridge re-attaches and fires a refresh even when
+    /// UIKit never delivered `.valueChanged` (backstop for a cleared or missed refresh control).
+    public static let nativePullBackstopThreshold: CGFloat = 130
     /// Constant resting floor below `safeTop` for web / custom shells (matches native 60 pt refresh opening - 4 pt).
     public static let webFloorOffset: CGFloat = 56
 
@@ -267,10 +273,18 @@ public struct LAAStaffRefreshFrame: View {
 public enum LAAStaffRefreshDebug {
     public static var trace: [String] = []
     public static var lowest: CGFloat = 0
+    public static var events: [String] = []
+    private static let logger = Logger(subsystem: "com.laa.kit", category: "StaffRefresh")
+
+    public static func record(_ event: String) {
+        events.append(event)
+        logger.notice("\(event, privacy: .public)")
+    }
 
     public static func reset() {
         trace.removeAll()
         lowest = 0
+        events.removeAll()
     }
 }
 #endif
@@ -305,6 +319,7 @@ public final class LAAStaffRefreshModel {
 
     public var isRefreshing: Bool { refreshing }
     public var currentPull: CGFloat { pull }
+    public var isTouching: Bool { touching }
 
     /// Live top safe-area inset of the hosting window (0 in landscape, >=59 on Dynamic Island portrait phones).
     public var currentSafeTop: CGFloat {
@@ -553,6 +568,9 @@ public final class LAAStaffRefreshRunner {
     private var activeTask: Task<Void, Never>?
     private var runID = UUID()
     private var activeEndRefreshing: (@MainActor () -> Void)?
+    /// Bridge-owned hooks: the bridge view installs and clears these; `teardown()` leaves them alone.
+    var onInteractionBegan: (@MainActor () -> Void)?
+    var onPullObserved: (@MainActor (CGFloat, Bool) -> Void)?
 
     public init(model: LAAStaffRefreshModel) {
         self.model = model
@@ -691,7 +709,9 @@ private enum LAAStaffRefreshArtworkLoader {
 private struct LAAStaffRefreshScene: View {
     let model: LAAStaffRefreshModel
     let artwork: LAAStaffRefreshArtwork
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.laaForceReduceMotion) private var forceReduceMotion
     @State private var portrait: Image?
@@ -765,6 +785,9 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
         private weak var attachedScroll: UIScrollView?
         private weak var control: UIRefreshControl?
         private var searches = 0
+        private var retryWorkItem: DispatchWorkItem?
+        private var refreshControlObservation: NSKeyValueObservation?
+        private var isReattachingControl = false
 
         init(runner: LAAStaffRefreshRunner, action: @escaping @MainActor @Sendable () async -> Void) {
             self.runner = runner
@@ -772,12 +795,24 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             super.init(frame: .zero)
             isUserInteractionEnabled = false
             backgroundColor = .clear
+            installRunnerCallbacks()
         }
 
         required init?(coder: NSCoder) { nil }
 
+        private func installRunnerCallbacks() {
+            runner.onInteractionBegan = { [weak self] in self?.ensureAttached() }
+            runner.onPullObserved = { [weak self] pull, touching in self?.handlePullObserved(pull, touching: touching) }
+        }
+
         func update(action: @escaping @MainActor @Sendable () async -> Void) {
             self.action = action
+        }
+
+        private var isValidlyAttached: Bool {
+            guard let scroll = attachedScroll, let window, scroll.window === window,
+                  let control, scroll.refreshControl === control else { return false }
+            return true
         }
 
         override func didMoveToWindow() {
@@ -787,14 +822,34 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
                 detach()
                 return
             }
+            installRunnerCallbacks()
             searches = 0
-            search()
+            ensureAttached()
+        }
+
+        override func didMoveToSuperview() {
+            super.didMoveToSuperview()
+            if window != nil, !isValidlyAttached { ensureAttached() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if window != nil, !isValidlyAttached { ensureAttached() }
         }
 
         func search() {
+            ensureAttached()
+        }
+
+        func ensureAttached() {
             runner.model.window = window
-            guard let window else { return }
-            if let scroll = attachedScroll, scroll.window === window, scroll.refreshControl === control {
+            guard let window else {
+                cancelRetry()
+                return
+            }
+            if isValidlyAttached {
+                cancelRetry()
+                searches = 0
                 return
             }
             let own = convert(bounds, to: window)
@@ -815,10 +870,20 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             attach(to: found)
         }
 
+        private func cancelRetry() {
+            retryWorkItem?.cancel()
+            retryWorkItem = nil
+        }
+
+        /// Never permanently stops while the bridge still has a window: fast retries for the first
+        /// 20 attempts, then a steady 0.5 s poll until the host scroll view appears.
         private func retry() {
-            guard searches < 20 else { return }
+            cancelRetry()
             searches += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.search() }
+            let delay = searches <= 20 ? 0.1 : 0.5
+            let item = DispatchWorkItem { [weak self] in self?.search() }
+            retryWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
         }
 
         /// Picks the scroll view (including `UICollectionView` behind `List`) inside the nearest
@@ -858,6 +923,8 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
 
         func attach(to scroll: UIScrollView) {
             if attachedScroll === scroll, let control, scroll.refreshControl === control { return }
+            cancelRetry()
+            searches = 0
             detachControl()
             let control = UIRefreshControl()
             control.tintColor = .clear
@@ -869,9 +936,41 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             self.control = control
             runner.model.scroll = scroll
             runner.model.window = window
+            refreshControlObservation = scroll.observe(\.refreshControl, options: [.new]) { [weak self, weak scroll] _, _ in
+                guard let self, let scroll else { return }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated { self.handleRefreshControlChange(on: scroll) }
+                } else {
+                    Task { @MainActor in self.handleRefreshControlChange(on: scroll) }
+                }
+            }
+            #if DEBUG
+            LAAStaffRefreshDebug.record("attach(scroll=\(String(describing: type(of: scroll))))")
+            #endif
+        }
+
+        /// SwiftUI/UIKit can clear `refreshControl` behind our back; put ours back. An external
+        /// control that replaced ours is left alone.
+        private func handleRefreshControlChange(on scroll: UIScrollView) {
+            guard !isReattachingControl, attachedScroll === scroll, let control else { return }
+            if scroll.refreshControl == nil {
+                isReattachingControl = true
+                defer { isReattachingControl = false }
+                scroll.refreshControl = control
+                #if DEBUG
+                LAAStaffRefreshDebug.record("controlCleared->reattached")
+                #endif
+            } else if scroll.refreshControl !== control {
+                #if DEBUG
+                LAAStaffRefreshDebug.record("externalControlObserved")
+                #endif
+            }
         }
 
         private func detachControl() {
+            cancelRetry()
+            refreshControlObservation?.invalidate()
+            refreshControlObservation = nil
             if let scroll = attachedScroll {
                 scroll.panGestureRecognizer.removeTarget(self, action: #selector(handlePan(_:)))
             }
@@ -886,6 +985,8 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             let control = self.control
             let hadAttachment = attachedScroll != nil || control != nil || runner.isRunning
             detachControl()
+            runner.onInteractionBegan = nil
+            runner.onPullObserved = nil
             guard hadAttachment else { return }
             runner.teardown { control?.endRefreshing() }
         }
@@ -893,6 +994,9 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
         @objc private func handleRefresh(_ sender: UIRefreshControl) {
             let scroll = attachedScroll
             let touching = (scroll?.isTracking ?? false) || (scroll?.isDragging ?? false)
+            #if DEBUG
+            LAAStaffRefreshDebug.record("valueChanged(touching=\(touching),running=\(runner.isRunning))")
+            #endif
             if runner.isRunning {
                 // A redundant valueChanged while a refresh is already active must not end the
                 // control early; the active run ends it when the mascot leaps back.
@@ -904,6 +1008,25 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             }
             runner.trigger(isTouching: touching, action: action) { [weak sender] in
                 sender?.endRefreshing()
+            }
+        }
+
+        /// Backstop for a native pull that never produced `.valueChanged`: once the pull passes
+        /// `nativePullBackstopThreshold` while the finger is down, re-attach and start the refresh.
+        func handlePullObserved(_ pull: CGFloat, touching: Bool) {
+            guard touching, !runner.isRunning, !runner.model.isRefreshing,
+                  pull >= LAAStaffRefreshMotion.nativePullBackstopThreshold else { return }
+            ensureAttached()
+            guard !runner.isRunning, !runner.model.isRefreshing else { return }
+            #if DEBUG
+            LAAStaffRefreshDebug.record("backstopTriggered(pull=\(Int(pull)),hasControl=\(control != nil))")
+            #endif
+            if let control, !control.isRefreshing {
+                control.beginRefreshing()
+            }
+            let active = control
+            _ = runner.trigger(isTouching: true, action: action) { [weak active] in
+                active?.endRefreshing()
             }
         }
 
@@ -1172,9 +1295,12 @@ private struct LAAStaffRefreshModifier: ViewModifier {
             content
                 .onScrollGeometryChange(for: CGFloat.self) { -($0.contentOffset.y + $0.contentInsets.top) } action: { _, pull in
                     runner.model.pulled(pull)
+                    runner.onPullObserved?(pull, runner.model.isTouching)
                 }
                 .onScrollPhaseChange { _, phase in
-                    runner.model.touched(phase == .tracking || phase == .interacting)
+                    let touching = (phase == .tracking || phase == .interacting)
+                    if touching { runner.onInteractionBegan?() }
+                    runner.model.touched(touching)
                 }
                 .background { LAAStaffRefreshBridge(runner: runner, action: action) }
                 .overlay { LAAStaffRefreshScene(model: runner.model, artwork: artwork) }

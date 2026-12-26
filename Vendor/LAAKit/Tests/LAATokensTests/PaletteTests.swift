@@ -39,4 +39,14 @@ struct PaletteTests {
         #expect(dark.isDark)
         #expect(dark.raw == theme.colors(dark: true))
     }
+
+    /// A view that reads the default (Light) palette from the environment and resolves it for a
+    /// Dark color scheme must land on the Dark palette with its contrast intact.
+    @Test func defaultPaletteMatchingDarkResolvesDarkAndKeepsContrast() {
+        let dark = LAAPalette().matching(.dark)
+        #expect(dark.isDark)
+        #expect(dark.raw.text.contrast(with: dark.raw.bg) >= 7)
+        #expect(dark.raw.textMuted.contrast(with: dark.raw.bg) >= 4.5)
+        #expect(dark.raw.onAccent.contrast(with: dark.raw.accentFill) >= 4.5)
+    }
 }

@@ -9,7 +9,9 @@ public struct LAASettingsCardRow<Trailing: View>: View {
     let title: String
     let icon: LAAIcon
     let trailing: Trailing
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public init(_ title: String, icon: LAAIcon, @ViewBuilder trailing: () -> Trailing) {
         self.title = title
@@ -60,7 +62,9 @@ public struct LAASettingsCardButton: View {
     let icon: LAAIcon
     let value: String?
     let action: () -> Void
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public init(_ title: String, icon: LAAIcon, value: String? = nil, action: @escaping () -> Void) {
         self.title = title; self.icon = icon; self.value = value; self.action = action
@@ -138,7 +142,9 @@ private struct LAACardPinned: ViewModifier {
 
 /// 1 pt `rule` between rows.
 public struct LAASettingsCardDivider: View {
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     public init() {}
     public var body: some View {
         Rectangle().fill(palette.rule).frame(height: LAAStroke.rule).accessibilityHidden(true)
@@ -157,7 +163,9 @@ public struct LAASettingsCardChoice<ID: Hashable>: View {
     let options: [Option]
     let name: String
     @Namespace private var space
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @Environment(\.dynamicTypeSize) private var typeSize
     @LAAReduceMotion private var reduceMotion
 
@@ -245,7 +253,9 @@ public struct LAASettingsCardThemeRow: View {
     private let selectedID: String
     private let onSelect: (String) -> Void
     @Namespace private var space
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @Environment(\.dynamicTypeSize) private var typeSize
     @LAAReduceMotion private var reduceMotion
 
@@ -348,7 +358,9 @@ public struct LAASettingsCardThemeRow: View {
 
 private struct LAACardRowPressStyle: ButtonStyle {
     let size: LAAControlSize
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(minHeight: size.height)
@@ -365,7 +377,9 @@ private struct LAACardRowPressStyle: ButtonStyle {
 
 struct LAASettingsCardOwnerHeading: View {
     let app: LAAAppIdentity
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -387,7 +401,9 @@ public struct LAASidebarAppEntry<Card: View>: View {
     let app: LAAAppIdentity
     let card: () -> Card
     @State private var open = false
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public init(app: LAAAppIdentity, @ViewBuilder card: @escaping () -> Card) {
         self.app = app

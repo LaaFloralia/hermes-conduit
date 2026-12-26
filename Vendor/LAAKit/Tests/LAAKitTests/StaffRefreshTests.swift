@@ -693,5 +693,108 @@ struct StaffRefreshTests {
         #expect(!control.isRefreshing)
         bridge.detach()
     }
+
+    @MainActor
+    @Test func refreshControlClearedBySystemIsReattachedAndExternalControlIsNotClobbered() throws {
+        let scroll = UIScrollView()
+        let runner = LAAStaffRefreshRunner()
+        let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {})
+        bridge.attach(to: scroll)
+        let control = try #require(scroll.refreshControl)
+
+        // SwiftUI/UIKit clearing our control must re-attach it immediately.
+        scroll.refreshControl = nil
+        #expect(scroll.refreshControl === control)
+
+        // An external control that replaced ours is left alone.
+        let external = UIRefreshControl()
+        scroll.refreshControl = external
+        #expect(scroll.refreshControl === external)
+        #expect(scroll.refreshControl !== control)
+
+        bridge.detach()
+    }
+
+    @MainActor
+    @Test func pullBackstopStartsRefreshOnceHoldsUntilReleaseAndDwells() async throws {
+        let scroll = UIScrollView()
+        let runner = LAAStaffRefreshRunner()
+        let recorder = RefreshTestRecorder()
+        let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
+            recorder.actionCount += 1
+        })
+        bridge.attach(to: scroll)
+        let control = try #require(scroll.refreshControl)
+
+        // Short pulls below the backstop threshold do nothing.
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold - 5, touching: true)
+        #expect(!runner.isRunning)
+        #expect(!control.isRefreshing)
+        #expect(runner.model.phase == .idle)
+
+        // A pull past the threshold without `.valueChanged` starts the refresh once.
+        let started = Date()
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold + 5, touching: true)
+        #expect(runner.isRunning)
+        #expect(control.isRefreshing)
+        #expect(runner.model.phase == .pulling)
+
+        // A second observation while already running must not double-fire.
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold + 20, touching: true)
+        #expect(recorder.actionCount == 1)
+
+        // The figure stays hanging while the finger is down.
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(runner.model.phase == .pulling)
+        #expect(recorder.actionCount == 1)
+
+        // Release: the scroll phase ends the touch; the figure falls, dwells, then ends the control.
+        bridge.handlePullObserved(0, touching: false)
+        runner.model.touched(false)
+        let deadline = Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 2.0)
+        while runner.isRunning, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(!runner.isRunning)
+        #expect(recorder.actionCount == 1)
+        #expect(!control.isRefreshing)
+        #expect(Date().timeIntervalSince(started) >= LAAStaffRefreshMotion.shortestStay)
+        await waitForIdle(runner.model, deadline: Date().addingTimeInterval(2.0))
+        #expect(runner.model.phase == .idle)
+        bridge.detach()
+    }
+
+    @MainActor
+    @Test func pullBackstopDoesNotDoubleFireAfterValueChanged() async throws {
+        let scroll = UIScrollView()
+        let runner = LAAStaffRefreshRunner()
+        let recorder = RefreshTestRecorder()
+        let gate = RefreshTestGate()
+        let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
+            recorder.actionCount += 1
+            await gate.wait()
+        })
+        bridge.attach(to: scroll)
+        let control = try #require(scroll.refreshControl)
+        control.beginRefreshing()
+        control.sendActions(for: .valueChanged)
+        #expect(runner.isRunning)
+
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold + 10, touching: true)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(recorder.actionCount == 1)
+        #expect(runner.isRunning)
+
+        await gate.open()
+        runner.model.touched(false)
+        let deadline = Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 2.0)
+        while runner.isRunning, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(!runner.isRunning)
+        #expect(recorder.actionCount == 1)
+        #expect(!control.isRefreshing)
+        bridge.detach()
+    }
     #endif
 }

@@ -1,7 +1,7 @@
 @testable import LAAKit
 import LAATokens
 import Testing
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
 import SwiftUI
 #endif
@@ -17,7 +17,7 @@ struct NotificationBadgeTests {
         #expect(LAANotificationBadge.label(for: Int.max) == "99+")
     }
 
-    #if os(macOS)
+    #if canImport(AppKit)
     @MainActor @Test func layoutKeepsTheHeightAndAddsOnlyTheOptionalRing() {
         func size(_ count: Int, _ size: LAANotificationBadgeSize = .standard, ring: Bool = false) -> CGSize {
             NSHostingView(rootView: LAANotificationBadge(count: count, size: size, separationRing: ring)).fittingSize

@@ -1,6 +1,6 @@
 import SwiftUI
 import Testing
-#if os(macOS)
+#if canImport(AppKit)
 import AppKit
 #endif
 @testable import LAAKit
@@ -338,6 +338,7 @@ struct GlassTabBarTests {
     /// The accent is drawn in `second` over the selected tab only, and a bar without one draws no `second`.
     /// Ink fills the left part of each glyph, the accent the right part. This is a still: the rule that two
     /// frames of a glyph never cross-fade is a transaction and is judged on a recording.
+    #if canImport(AppKit)
     @MainActor @Test(arguments: [true, false]) func selectedAccentIsDrawnOnlyOnTheSelectedTab(dark: Bool) throws {
         let scale = 2.0, pad = 16.0, available = 300.0, size = LAATabBarToken.icon
         let palette = LAAPalette(theme: LAAThemeSets.set(id: nil), dark: dark)
@@ -404,6 +405,7 @@ struct GlassTabBarTests {
         #expect(distance(without[0].part, secondColor) > tolerance)
         #expect(distance(without[1].part, with[1].part) < 0.01)
     }
+    #endif
 
     /// The owner circle and the Close circle are the bar's own sizes (tokens `tabBar.iphone.appIcon` 56 / 36,
     /// the bar's height, the tab icon 24), not the generic icon button's 36 / 20 (Kit 0.5.0 drew those).
@@ -502,7 +504,7 @@ struct GlassTabBarTests {
         #expect(store.themeID == LAAThemeSets.defaultID)
     }
 
-    #if os(macOS)
+    #if canImport(AppKit)
     @MainActor @Test func canonicalSettingsCardRendersNonEmptyLightAndDark() throws {
         let suite = "laa.kit.cardrender.\(UUID().uuidString)"
         let store = LAAThemeStore(appGroup: suite)

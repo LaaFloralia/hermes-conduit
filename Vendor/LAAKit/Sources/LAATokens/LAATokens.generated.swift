@@ -5,7 +5,7 @@ import Foundation
 
 /// Where these values came from. Consumers pin `kitVersion` and `tokenHash`.
 public enum LAATokenInfo {
-    public static let kitVersion = "0.12.5"
+    public static let kitVersion = "0.12.6"
     public static let tokensVersion = "2026.11.5"
     public static let tokensStatus = "final"
     public static let tokenHash = "e552cf5ca90050c8fa837240af1cf96d1b7591f88ac97cf8e148911ea587a67b"

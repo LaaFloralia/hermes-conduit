@@ -3,7 +3,9 @@ import SwiftUI
 /// The speaker's name style shared with Hortensia's conversation headers.
 public struct LAASenderName: View {
     let text: String
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @ScaledMetric(relativeTo: .footnote) private var size = LAAPlatform.current.canvas.small
 
     public init(text: String) { self.text = text }
@@ -19,7 +21,9 @@ public struct LAASenderName: View {
 /// High-contrast Administration role plate across every theme and mode (owner 2026-12-07).
 public struct LAAAdministrationBadge: View {
     static let role = "Administration"
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @ScaledMetric(relativeTo: .caption) private var size = LAAPlatform.current.canvas.label
 
     public init() {}

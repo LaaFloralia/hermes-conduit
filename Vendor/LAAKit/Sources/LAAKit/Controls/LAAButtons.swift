@@ -12,7 +12,9 @@ extension LAAPlatform {
 public struct LAAButtonStyle: ButtonStyle {
     public enum Kind: Sendable { case primary, secondary, compact, text }
     let kind: Kind
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @Environment(\.isEnabled) private var enabled
     @LAAReduceMotion private var reduceMotion
 
@@ -78,7 +80,9 @@ public struct LAAIconButton: View {
     let label: String
     let glass: Bool
     let action: () -> Void
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public init(_ icon: LAAIcon, label: String, glass: Bool = false, action: @escaping () -> Void) {
         self.icon = icon; self.label = label; self.glass = glass; self.action = action
@@ -120,7 +124,9 @@ public struct LAASegmentedBar<ID: Hashable>: View {
     @Binding var selection: ID
     let items: [Item]
     @Namespace private var namespace
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @LAAReduceMotion private var reduceMotion
 
     public init(selection: Binding<ID>, items: [Item]) {

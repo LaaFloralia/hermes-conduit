@@ -1063,7 +1063,9 @@ struct LAAProfileImage: View {
     let profile: Image?
     var initial: String = LAAAppIdentity.ownerInitial
     let size: Double
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     var body: some View {
         (profile == nil ? palette.wash : Color.clear)

@@ -18,7 +18,9 @@ public struct LAAOwnerProfileSettingsCard: View {
     @State private var photo: PhotosPickerItem?
     #endif
     @FocusState private var nameFocused: Bool
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public init(store: LAAOwnerProfileStore? = nil,
                 onAvatarChange: (@Sendable (Data?) async throws -> Void)? = nil) {
