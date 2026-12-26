@@ -114,6 +114,8 @@ export const USAGE_PROVIDERS = Object.freeze([
   // Refuseless (2026-12-14 owner): restored to active Usage list; reads live /v1/credits
   // when configured and reports honest `not_configured` (never zero) when key is absent.
   { id: 'refuseless', label: 'Refuseless', kind: 'balance' },
+  { id: 'xcode-cloud', label: 'Xcode Cloud', kind: 'quota', optional: true },
+  { id: 'grok-build-vm', label: 'Grok Build Mac VM', kind: 'quota', optional: true },
 ]);
 
 const SHAPES = Object.freeze({
@@ -506,6 +508,19 @@ function quotaItem(row, provider, context) {
   ));
   const expired = binding.resetsAt !== null && Date.parse(binding.resetsAt) <= context.now;
   const detail = { windows };
+  if (provider.id === 'xcode-cloud' || provider.id === 'grok-build-vm') {
+    const observed = isoTime(row.observedAt);
+    if (observed && Date.parse(observed) <= context.now) detail.buildObservedAt = observed;
+    if (provider.id === 'xcode-cloud' && typeof row.estimated === 'boolean') detail.buildEstimated = row.estimated;
+    if (provider.id === 'grok-build-vm') {
+      const additional = finiteNumber(row.additionalUsageUsd);
+      if (additional !== null) {
+        detail.additionalUsageUsd = additional;
+        const spendTime = isoTime(row.additionalObservedAt);
+        if (spendTime && Date.parse(spendTime) <= context.now) detail.additionalObservedAt = spendTime;
+      }
+    }
+  }
   if (provider.id === 'claude') {
     const fableWeekly = normalizeFableWeekly(row.fableWeekly, context.now);
     if (fableWeekly !== null) detail.fableWeekly = fableWeekly;

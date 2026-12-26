@@ -51,7 +51,8 @@ struct LAAEmployeeChatOpeningView: View {
     }
     private var openingBackgroundKey: LAABackgroundKey? {
         guard let workspace = preview.workspace, workspace.profile == profile,
-              let session = preview.queueTargetSessionID, !session.isEmpty else { return nil }
+              let session = preview.queueTargetSessionID, !session.isEmpty,
+              session != ComposerDraftKey.newConversationSessionID else { return nil }
         return LAABackgroundKey(dashboard: workspace.dashboardID, profile: profile,
                                 conversation: session, surface: .chat)
     }
@@ -176,7 +177,7 @@ struct LAAEmployeeChatOpeningView: View {
                 if messages.isEmpty, showcase == nil {
                     VStack(spacing: LAASpace.s8) {
                         StaffAvatarView(profile: profile, name: name, size: 132)
-                        Text(verbatim: name).font(LAAType.employeeName)
+                        Text(verbatim: name).font(LAAType.employeeName).laaWallpaperText(.name)
                     }.padding(.top, LAASpace.s96)
                 }
                 ForEach(targets) { target in
@@ -308,7 +309,7 @@ struct LAAEmployeeChatOpeningView: View {
                     }
                 }.fixedSize(horizontal: false, vertical: true).padding(.horizontal, 20).padding(.vertical, 8)
             }
-            .laaOpeningBackground(openingBackgroundKey)
+            .laaConversationBackground(opening: openingBackgroundKey)
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 // Keep the route mounted through connection completion until

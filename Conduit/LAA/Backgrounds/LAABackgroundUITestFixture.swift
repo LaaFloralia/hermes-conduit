@@ -60,6 +60,53 @@ private struct ReconnectReadout: View {
 
 /// Report the laid-out chat width, inherited appearance and conversation's
 /// saved background rather than echoing the launch arguments or shot name.
+private struct PhotoMatrixReadout: View {
+    let setting: LAABackground
+
+    /// Reuse the busy-photo landmarks. Composite a uniform veil before
+    /// import so JPEG ringing cannot push the dark exposure over its bound.
+    static func photo(bright: Bool) -> Data? {
+        guard let bytes = LAABackgroundFixturePhoto.data(busy: true),
+              let source = UIImage(data: bytes) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = 1
+        let size = CGSize(width: 640, height: 900)
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            let bounds = CGRect(origin: .zero, size: size)
+            (bright ? UIColor.white : UIColor.black).setFill()
+            context.fill(bounds)
+            source.draw(in: bounds, blendMode: .normal, alpha: bright ? 0.35 : 0.20)
+        }
+    }
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.laaForceReduceTransparency) private var forced
+
+    // Classify the persisted pixels, not the launch arguments. A stale or
+    // mixed image must not pass as either end of the brightness matrix.
+    private var exposure: String {
+        if (setting.darkestRegion ?? 0) > 0.6 { return "bright" }
+        if setting.brightestComponent < 0.4 { return "dark" }
+        return "mixed"
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let theme = scheme == .dark ? "dark" : "light"
+            let mode = reduced || forced ? "reduce-transparency" : "normal"
+            let surface = [String(Int(geometry.size.width.rounded())), theme, setting.kind.rawValue,
+                           exposure, setting.bubble.rawValue, mode].joined(separator: "-")
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("fixture.trackB.surface")
+                .accessibilityLabel(Text(verbatim: surface))
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 private struct ReconnectSurfaceReadout: View {
     @Environment(\.colorScheme) private var scheme
     let backgroundSetting: LAABackground
@@ -750,7 +797,20 @@ struct LAABackgroundUITestFixtureScreen: View {
             if argument("-LAA_CAPTURE_SURFACE") == "work-sessions"
                 || argument("-LAA_CAPTURE_SURFACE") == "work-desktop" { captureReady = true }
             if LAALabCaptureFixture.enabled { captureReady = true }
-            if let raw = argument("-LAA_CAPTURE_KIND") {
+            if args.contains("-LAA_TRACK_B_MATRIX") {
+                guard argument("-LAA_CAPTURE_KIND") == "photo",
+                      let key = LAAConversationScope.current(fake.state),
+                      let exposure = argument("-LAA_CAPTURE_PHOTO"), ["bright", "dark"].contains(exposure),
+                      let choice = argument("-LAA_CAPTURE_BUBBLE").flatMap(LAABackground.Bubble.init(rawValue:)),
+                      let data = PhotoMatrixReadout.photo(bright: exposure == "bright") else { return }
+                do {
+                    try LAABackgroundStore.shared.savePhoto(data, for: key, dim: 0, blur: 0)
+                    var saved = LAABackgroundStore.shared.setting(for: key)
+                    saved.bubbleChoice = choice
+                    try LAABackgroundStore.shared.save(saved, for: key)
+                    captureReady = true
+                } catch { return }
+            } else if let raw = argument("-LAA_CAPTURE_KIND") {
                 guard let kind = LAABackground.Kind(rawValue: raw), let key = LAAConversationScope.current(fake.state) else { return }
                 do {
                     if kind == .photo {
@@ -829,8 +889,13 @@ struct LAABackgroundUITestFixtureScreen: View {
             V2ConversationScreen()
                 .frame(width: width)
                 .overlay {
-                    if captureReady, fake.reconnectProbe != nil, let key = LAAConversationScope.current(fake.state) {
-                        ReconnectSurfaceReadout(backgroundSetting: LAABackgroundStore.shared.setting(for: key))
+                    if captureReady, let key = LAAConversationScope.current(fake.state) {
+                        if fake.reconnectProbe != nil {
+                            ReconnectSurfaceReadout(backgroundSetting: LAABackgroundStore.shared.setting(for: key))
+                        }
+                        if ProcessInfo.processInfo.arguments.contains("-LAA_TRACK_B_MATRIX") {
+                            PhotoMatrixReadout(setting: LAABackgroundStore.shared.setting(for: key))
+                        }
                     }
                 }
                 .environment(\.horizontalSizeClass, .compact)

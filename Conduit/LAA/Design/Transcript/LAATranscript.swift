@@ -197,6 +197,8 @@ struct LAATranscriptRoleBadge: View {
     let role: String
     @ScaledMetric(relativeTo: .caption) private var size = LAATranscriptMetrics.speakerRoleSize
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceOpaque
 
     var body: some View {
         if LAATranscriptRoleLabel.isAdministration(role) {
@@ -205,7 +207,8 @@ struct LAATranscriptRoleBadge: View {
             let shape = RoundedRectangle(cornerRadius: LAARadius.small, style: .continuous)
             Text(verbatim: role)
                 .font(.system(size: size, weight: .medium))
-                .foregroundStyle(contrast == .increased ? LAAColor.text : LAAColor.secondaryText)
+                .foregroundStyle(contrast == .increased || reduceTransparency || forceOpaque
+                                 ? LAAColor.text : LAAColor.secondaryText)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .padding(.horizontal, LAASpace.s8)

@@ -214,7 +214,8 @@ struct GroupChatView: View {
                         GroupUserBubble(text: pending.text, members: members, timestamp: nil) {
                             if appState.activeRoomSendInFlight {
                                 Text(LAAChatLabels.text("Sending…"))
-                                    .font(.caption2)
+                                    .font(.caption)
+                                    .laaPhotoSupportingText()
                                     .foregroundStyle(.secondary)
                             } else {
                                 // Ambiguous outcome: the message may or may
@@ -241,6 +242,7 @@ struct GroupChatView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .foregroundStyle(Color.conduitAccent)
+                                .laaPhotoSupportingText()
                             }
                         }
                         .id("pending-row")
@@ -657,9 +659,10 @@ struct GroupRoomTitle: View {
                 VStack(spacing: 3) {
                     Text(verbatim: name).font(.custom("Georgia", size: 17, relativeTo: .headline)).lineLimit(1)
                     // Drawn on an opaque theme plate so the navigation bar does not wash clear glass grey.
-                    Text(verbatim: "\(members.count)人").font(.caption2).foregroundStyle(LAAColor.text)
-                }.padding(.horizontal, 12).padding(.vertical, 5)
-                    .modifier(LAARoomGlass(tone: .metadata, tint: LAAColor.link.opacity(0.06), control: true))
+                    Text(verbatim: "\(members.count)人").laaTextStyle(.note)
+                }.padding(.horizontal, LAASpace.s12).padding(.vertical, LAASpace.s4)
+                    .foregroundStyle(LAAColor.text)
+                    .laaChatReadingSurface(.metadata, radius: LAARadius.card, fallback: LAAColor.surface)
                     // Navigation-bar ToolbarItem composites .glassEffect(.clear) with a bright grey wash in
                     // dark mode (#6D7A77, 3.62:1); draw the theme plate directly inside the toolbar item.
                     .environment(\.laaForceReduceTransparency, true)
@@ -731,7 +734,7 @@ struct GroupApprovalCard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Image(systemName: "checkmark.shield")
                     .foregroundStyle(ChatCardInk.waiting)
@@ -742,7 +745,7 @@ struct GroupApprovalCard: View {
                     Text(submitting
                         ? LAAChatLabels.text("SENDING DECISION")
                         : (failure == nil ? LAAChatLabels.text("APPROVAL NEEDED") : LAAChatLabels.text("TRY AGAIN")))
-                        .font(.caption2.weight(.bold))
+                        .font(.caption.weight(.bold))
                         .tracking(0.5)
                         .foregroundStyle(failure == nil ? ChatCardInk.waiting : ChatCardInk.failed)
                     Text(memberName)
@@ -771,7 +774,7 @@ struct GroupApprovalCard: View {
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                    .padding(10)
+                    .padding(12)
                     .background(ChatCardInk.well(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             // Large text and longer translations stack the buttons rather
@@ -794,9 +797,9 @@ struct GroupApprovalCard: View {
                     .foregroundStyle(ChatCardInk.failed)
             }
         }
-        .padding(14)
+        .padding(16)
         #if LAA_BUILD
-        .modifier(LAARoomGlass(tone: failure == nil ? .neutral : .urgent, tint: ChatCardInk.waiting.opacity(0.08)))
+        .laaChatReadingSurface(failure == nil ? .neutral : .urgent, radius: LAARadius.card, fallback: LAAColor.surface)
         #else
         .conduitGlassSurface(cornerRadius: 20, tint: Color.orange.opacity(0.08))
         #endif
@@ -1250,7 +1253,7 @@ struct GroupSystemEventCaption: View {
 
     var body: some View {
         Text(caption)
-            .font(.caption2)
+            .font(.caption)
             .laaPhotoSupportingText()
             .foregroundStyle(.conduitTertiary)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -1679,27 +1682,6 @@ extension View {
 #endif
     }
 }
-
-#if LAA_BUILD
-/// The room's title and approval card: the reading surface with Liquid Glass
-/// bubbles, the room's own tinted glass with the standard ones.
-private struct LAARoomGlass: ViewModifier {
-    let tone: LAAChatReadingTone
-    let tint: Color
-    var control = false
-    @Environment(\.laaBubble) private var bubble
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if bubble == .glass {
-            content.laaChatReadingSurface(tone, radius: 20)
-        } else if control {
-            content.conduitGlassControl(cornerRadius: 20, tint: tint, interactive: false)
-        } else {
-            content.conduitGlassSurface(cornerRadius: 20, tint: tint)
-        }
-    }
-}
-#endif
 
 private struct GroupMemberTintsKey: EnvironmentKey {
     static let defaultValue: [String: CustomAccentColor] = [:]
