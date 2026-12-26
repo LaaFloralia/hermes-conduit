@@ -1282,7 +1282,8 @@ enum LAAWorkSessionStyle {
     static func model(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> String? {
         // A model, provider or effort the owner changed after the start is the
         // row's model now; the starting profile would name the old one.
-        if let profile = options?.profiles.first(where: { $0.id == session.profile }),
+        let profile = options?.switchingOptions.profiles.first { $0.id == session.profile }
+        if let profile,
            let observed = session.observed, let model = observed.model,
            (observed.provider.map { $0 != profile.provider } ?? false)
                || model != profile.model
@@ -1290,7 +1291,7 @@ enum LAAWorkSessionStyle {
            let applied = appliedModel(session, options: options) {
             return applied.replacingOccurrences(of: " · ", with: " ")
         }
-        if let profile = options?.profiles.first(where: { $0.id == session.profile }) {
+        if let profile {
             return profileLabel(profile, fast: session.fast == true)
         }
         // The same name the follow-up chip and the heading show; the id only
@@ -1368,7 +1369,7 @@ enum LAAWorkSessionStyle {
     static func appliedModel(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> String? {
         guard let observed = session.observed, let model = observed.model, !model.isEmpty,
               let effort = effort(observed.effort), !effort.isEmpty else { return nil }
-        let matched = options?.profiles.first { $0.provider == observed.provider && $0.model == model }
+        let matched = options?.switchingOptions.profiles.first { $0.provider == observed.provider && $0.model == model }
         if let matched, matched.preset == true || model.lowercased().hasPrefix("preset:") {
             return "\(matched.label) · \(effort)"
         }
@@ -1384,7 +1385,7 @@ enum LAAWorkSessionStyle {
         let listed = (options.efforts?.first { $0.provider == provider && $0.model == model }?.efforts ?? [])
             .filter { $0.lowercased() != "max" }
         if !listed.isEmpty { return Set(listed) }
-        return Set(options.profiles.filter {
+        return Set(options.switchingOptions.profiles.filter {
             $0.provider == provider && $0.model == model && $0.effort.lowercased() != "max"
         }.map(\.effort))
     }
@@ -1410,8 +1411,9 @@ enum LAAWorkSessionStyle {
     /// label when it lists the model, else a name read from the wire id.
     static func modelName(_ model: String?, provider: String?, options: LAAWorkSessionOptions?) -> String? {
         guard let model, !model.isEmpty else { return nil }
-        let matched = options?.profiles.first { $0.provider == provider && $0.model == model }
-            ?? options?.profiles.first { $0.model == model }
+        let profiles = options?.switchingOptions.profiles
+        let matched = profiles?.first { $0.provider == provider && $0.model == model }
+            ?? profiles?.first { $0.model == model }
         if let matched, matched.preset == true || model.lowercased().hasPrefix("preset:") {
             return matched.label
         }
@@ -1475,7 +1477,7 @@ enum LAAWorkSessionStyle {
     static func modelChoices(_ session: LAAWorkSession, options: LAAWorkSessionOptions?) -> [ModelChoice] {
         guard let options, let provider = session.observed?.provider ?? session.requested?.provider else { return [] }
         var seen = Set<String>()
-        return options.profiles.filter { $0.provider == provider && seen.insert($0.model).inserted }
+        return options.switchingOptions.profiles.filter { $0.provider == provider && seen.insert($0.model).inserted }
             .map { profile in
                 let isPreset = profile.preset == true || profile.model.lowercased().hasPrefix("preset:")
                 return ModelChoice(model: profile.model,

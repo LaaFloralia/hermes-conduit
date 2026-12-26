@@ -9,6 +9,7 @@ import test from 'node:test';
 import { startBridge } from './helpers.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const neon = { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' };
 
 // Paseo stands in as one agent whose phase flips when the owner replies, which
 // is what turns into a `session.phase` event.
@@ -24,7 +25,7 @@ function fixture() {
         archivedAt: null,
         phase: state.phase,
         pending: [],
-        modelCheck: { observed: { provider: 'claude', model: 'm', effort: 'high' }, runtimeVerified: true },
+        modelCheck: { observed: { ...neon }, runtimeVerified: true },
         features: null,
         updatedAt: '2026-11-09T00:00:00Z',
         observedAt: new Date(0).toISOString(),
@@ -45,7 +46,7 @@ function fixture() {
   const adapter = {
     origin: 'laa-bridge',
     async create() {
-      return { sessionId: 'agent-1', requested: { provider: 'claude', model: 'm', effort: 'high' }, phase: 'created', reused: false };
+      return { sessionId: 'agent-1', requested: { ...neon }, phase: 'created', reused: false };
     },
   };
   return { state, daemon, adapter };
@@ -57,7 +58,7 @@ async function boot(t, requestId) {
     workspace: { roots: ['/tmp'] },
     sessions: {
       adapter: f.adapter, daemon: f.daemon, pollMs: 2500,
-      options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'm', effort: 'high' }] }),
+      choices: () => ({ profiles: [{ id: 'neon-high', ...neon }] }),
       quotaGate: async () => ({ decision: 'allow' }),
     },
   });
@@ -65,7 +66,7 @@ async function boot(t, requestId) {
   const token = await bridge.token();
   const created = await bridge.request('/v1/sessions', {
     method: 'POST', token, key: `${requestId}-create`,
-    body: { requestId, profile: 'opus-medium', prompt: 'bench' },
+    body: { requestId, profile: 'neon-high', prompt: 'bench' },
   });
   assert.ok([200, 201].includes(created.status), `create failed: ${created.status} ${JSON.stringify(created.body)}`);
   const id = created.body.data.id;

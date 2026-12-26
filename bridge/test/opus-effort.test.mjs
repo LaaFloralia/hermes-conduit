@@ -24,10 +24,9 @@ for (const [label, googleState, gptState, opusFallback] of [
     });
     const normal = opusFallback ? 'opus-medium' : 'neon-high';
     const flow = loadFlowConfig({ file: base + 'requirement-flow.json', apiOverride: false, claudeMax: true });
-    assert.equal(flow.implementation.defaultProfile, normal);
-    // 2026-12-24 owner rule: standing Session picker default never flips to Opus 5.6; stays neon-high / pi-neon-high.
-    const pickerDefault = registry.picker.defaultProfile;
-    assert.ok([pickerDefault, 'pi-' + pickerDefault].includes(sessionOptionsFrom(registry).defaultProfile));
+    assert.equal(flow.implementation.defaultProfile, 'neon-high');
+    assert.deepEqual(flow.implementation.allowedProfiles, ['neon-high', 'neon-xhigh']);
+    assert.equal(sessionOptionsFrom(registry).defaultProfile, 'neon-high');
     for (const [prompt, expected] of [
       ['通常の実装', normal], ['カレンダーのUIデザイン', 'opus-medium'],
       ['3D制作', 'opus-medium'], ['重要ではない3D制作', 'opus-medium'],
@@ -36,9 +35,15 @@ for (const [label, googleState, gptState, opusFallback] of [
     ]) {
       const grade = gradeSession({ prompt });
       const route = planRoute(grade, { registry });
-      assert.equal(route.profile?.replace('opus-56-', 'opus-'), expected, prompt);
+      const elevated = grade.important3D || grade.domain === 'trading' || ['Hard', 'Critical'].includes(grade.tier);
+      assert.equal(route.profile, elevated ? 'neon-xhigh' : 'neon-high', prompt);
+      assert.equal(route.fallback, null);
+      if (grade.domain === 'design' || grade.threeD) {
+        const child = planRoute(grade, { registry, isChild: true, parentProvider: 'antigravity' });
+        assert.equal(child.profile?.replace('opus-56-', 'opus-'), expected, prompt);
+      }
       const pkg = routePackageProfile({ title: prompt, profile: 'opus-max' }, flow.implementation);
-      assert.equal(pkg.profile, expected, prompt);
+      assert.equal(pkg.profile, /Gazania|難しい/.test(prompt) ? 'neon-xhigh' : 'neon-high', prompt);
     }
   });
 }

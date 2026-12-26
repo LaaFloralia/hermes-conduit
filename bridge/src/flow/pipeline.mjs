@@ -29,7 +29,6 @@ import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staff
 import { mergeAcceptance } from './requirements.mjs';
 import { reconcileCheckedReturns, returnTarget } from './closure.mjs';
 import { routePackageProfile } from './routing.mjs';
-import { isFixedWorkProfile } from '../sessions/assignment.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
 import { candidateHash, checkCandidateTransfer, evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
@@ -38,7 +37,6 @@ import { FLOW_SETTLED, settledFlowDecisions } from '../decisions/settled.mjs';
 import { collectPinnedSets, hasPinnedInTree, isPinnedLabel, isSessionRowPinned } from '../sessions/pin-guard.mjs';
 
 // A temporary Gemini API override maps every allowed profile to pi-api-*; the seat gate stands aside then.
-const apiOverrideRoutes = (cfg) => (cfg.implementation?.allowedProfiles ?? []).some((id) => id.startsWith('pi-api-'));
 
 const ROOT = '/Users/laa';
 const ACTIVE = ['dispatching', 'verifying'];
@@ -579,11 +577,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         acceptance: open(item.acceptance), design: meta, reason: '設計で要件を分けました' })).id);
     });
     const cfg = config();
-    const synthesized = advisor.state !== 'done';
     const packages = design.packages.map((item) => {
       // The seat gate (routing.mjs) settles the adviser's profile before anything is stored.
       const seat = routePackageProfile(item, { request: flow.request, size: flow.size ?? flow.request?.size ?? null,
-        allowedProfiles: cfg.implementation.allowedProfiles, apiOverride: apiOverrideRoutes(cfg), synthesized, claudeMax: cfg.claudeMax });
+        allowedProfiles: cfg.implementation.allowedProfiles });
       return {
         id: item.id, requirementId: ids[item.requirement], title: item.title, profile: seat.profile, requestedProfile: item.requestedProfile ?? null,
         ...(seat.rule ? { profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } } : {}),
@@ -1062,8 +1059,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         assertOwnerApprovalUnlocked(reqRow);
         // Queued packages designed before the seat gate existed get the same rule at dispatch.
         const seat = routePackageProfile(ready, { request: current.request, size: current.size ?? current.request?.size ?? null,
-          allowedProfiles: cfg.implementation.allowedProfiles, apiOverride: apiOverrideRoutes(cfg),
-          synthesized: current.design?.source === 'synthesized', claudeMax: cfg.claudeMax });
+          allowedProfiles: cfg.implementation.allowedProfiles });
         if (seat.rule) {
           flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: seat.profile,
             profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } }));
@@ -1090,25 +1086,10 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
           ...(session?.profile && session.profile !== ready.profile ? { effectiveProfile: session.profile } : {}),
           ...(session?.quotaSubstitution ? { quotaSubstitution: session.quotaSubstitution } : {}) }); Object.assign(whole, ok); });
       } catch (error) {
-        // A design that named a profile the Session service cannot take now is not a reason to stop
-        // the flow (model_choice_invalid was the most common dispatch failure): fall back once to
-        // the configured implementation default before the failure rule applies. A fixed
-        // subscription must wait rather than forwarding its instructions to another provider.
-        const code = codeOf(error);
-        if (code === 'request_id_conflict' && (ready.launchNonce ?? 0) < 3) {
-          flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { launchNonce: (draft.launchNonce ?? 0) + 1 }));
-          report('flow_package_request_id_conflict_retry', { flowId: flow.id, packageId: ready.id, launchNonce: (ready.launchNonce ?? 0) + 1 });
-          return;
-        }
-        const fallback = cfg.implementation?.defaultProfile;
-        const isMythos = typeof ready.profile === 'string' && ready.profile.startsWith('mythos-');
-        if (!isMythos && !isFixedWorkProfile(ready.profile) && ['model_choice_invalid', 'profile_unsupported'].includes(code)
-            && fallback && fallback !== ready.profile && !ready.profileFallback) {
-          flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: fallback, profileFallback: { from: ready.profile, code, at: stamp() } }));
-          report('flow_package_profile_fallback', { flowId: flow.id, packageId: ready.id, from: ready.profile, to: fallback, code });
-          return;
-        }
-        fail(flow.id, `dispatch:${ready.id}`, error);
+        // Never forward a failed package to a new seat or mint a new request ID.
+        // Only an explicit quota reset may resume this same launch after depletion.
+        const waitingForReset = codeOf(error) === 'quota_exhausted' && Date.parse(error?.retryAt) > now();
+        fail(flow.id, `dispatch:${ready.id}`, error, { final: !waitingForReset });
         return;
       }
     }

@@ -242,10 +242,10 @@ test('S without risk: staff expand, no adviser, one session, verified, one repor
   assert.equal(h.calls.start.length, 1);
   const [launch] = h.calls.start;
   // A small flow skips the adviser and is light by definition: the seat gate starts it on Hydrogen High (Opus retired).
-  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'hydrogen-high';
+  const expectedDefault = 'neon-high';
   assert.equal(launch.requestId, `${flow.id}:wp1`);
   assert.equal(launch.profile, expectedDefault);
-  if (!geminiApiOverrideActive()) assert.deepEqual(current.packages[0].profileRouting && { ...current.packages[0].profileRouting, at: null }, { from: 'neon-high', to: 'hydrogen-high', rule: 'small_flow_to_hydrogen', at: null });
+  assert.ok(!current.packages[0].profileRouting);
   assert.equal(launch.requirementId, requirement.id);
   assert.match(launch.name, /^実装｜/);
   for (const part of ['TASK:', 'OWNED FILES', 'DONE CONDITION:', 'ACCEPTANCE ITEMS', 'VERIFICATION YOU MUST RUN', 'RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY', 'ctoが確認できる']) assert.ok(launch.task.prompt.includes(part), part);
@@ -350,7 +350,7 @@ test('M: Astra Max advises in a session, auto-archives on design, packages run i
   assert.equal(requirement.design.advisedBy, expectedAdvisor);
   assert.equal(requirement.design.staffSynthesis.length, 3);
   // A non-allowed, retired Opus, or Devin profile named by the design falls back to the configured parent.
-  const expectedDefault = geminiApiOverrideActive() ? 'pi-api-neon-high' : 'neon-high';
+  const expectedDefault = 'neon-high';
   assert.deepEqual(current.packages.map((item) => [item.id, item.profile, item.requestedProfile, item.state]), [['wp1', expectedDefault, 'opus-medium', 'running'], ['wp2', expectedDefault, 'swe-high', 'waiting']]);
   assert.equal(current.state, 'dispatching');
 
@@ -401,23 +401,15 @@ test('an unusable design gets one repair; a second one stops the flow and tells 
   assert.equal(h.calls.start.length, 1);
 });
 
-test('a step that fails twice with the same error stops; a different error starts the count again', async (t) => {
+test('package launch failure is reported once without automatic retries', async (t) => {
   const h = harness(t);
   const { flow } = await h.start({ dryStaff: true });
   await h.settle();
   h.failStart.set(`${flow.id}:wp1`, 'delegation_busy');
   await h.settle();
-  let current = h.flows.get(flow.id);
-  assert.equal(current.state, 'dispatching');
-  assert.deepEqual([current.failure.step, current.failure.code, current.failure.count], ['dispatch:wp1', 'delegation_busy', 1]);
-  h.failStart.set(`${flow.id}:wp1`, 'delegation_timeout');
-  await h.settle();
-  current = h.flows.get(flow.id);
-  assert.deepEqual([current.state, current.failure.code, current.failure.count], ['dispatching', 'delegation_timeout', 1]);
-  await h.settle();
-  current = h.flows.get(flow.id);
+  const current = h.flows.get(flow.id);
   assert.equal(current.state, 'failed');
-  assert.equal(current.failure.count, 2);
+  assert.deepEqual([current.failure.step, current.failure.code, current.failure.count], ['dispatch:wp1', 'delegation_busy', 1]);
   assert.equal(h.inbox.list({ kind: 'flow.step' }).length, 1);
   const attempts = h.calls.start.length;
   await h.settle(); await h.settle();
@@ -506,7 +498,7 @@ test('when every advisor profile is quota-blocked the flow fails cleanly', async
 test('a quota-blocked package defers until the gate retryAt instead of the generic retry clock', async (t) => {
   const h = harness(t);
   const retryAt = new Date(T0 + 60_000).toISOString();
-  for (const profile of ['pi-api-neon-high', 'neon-high', 'hydrogen-high']) h.failStart.set(profile, { code: 'quota_exhausted', retryAt });
+  h.failStart.set('neon-high', { code: 'quota_exhausted', retryAt });
   const { flow } = await h.start();
   await h.settle();
   let current = h.flows.get(flow.id);
@@ -517,10 +509,11 @@ test('a quota-blocked package defers until the gate retryAt instead of the gener
   await h.pipeline.tick();
   assert.equal(h.calls.start.length, starts);
   h.clock.now += 31_000;
-  for (const profile of ['pi-api-neon-high', 'neon-high', 'hydrogen-high']) h.failStart.delete(profile);
+  h.failStart.delete('neon-high');
   await h.pipeline.tick();
   await h.pipeline.idle();
   assert.equal(h.calls.start.length, starts + 1);
+  assert.deepEqual(h.calls.start.at(-1), h.calls.start.at(-2));
   current = h.flows.get(flow.id);
   assert.equal(current.failure, null);
   assert.equal(current.packages[0].state, 'running');
@@ -941,7 +934,7 @@ test('one turn seen twice (a late or stale row) is not a second return', async (
   assert.equal(h.flows.get(flow.id).state, 'reported');
 });
 
-test('override maps agy-opus/agy-sonnet packages to pi-api-hydrogen-high, blocks dsh/dsh-refuseless packages, and advises child-only SWE-2.1 + DSH', async (t) => {
+test('API override affects the adviser but never the package prompt or dispatch', async (t) => {
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   process.env.LAA_GEMINI_API_OVERRIDE = '1';
   t.after(() => {
@@ -951,23 +944,18 @@ test('override maps agy-opus/agy-sonnet packages to pi-api-hydrogen-high, blocks
   const h = harness(t, {
     config: {
       advisorProfiles: [{ profile: 'neon-high', enabled: true }],
-      implementation: { defaultProfile: 'agy-opus-high', allowedProfiles: ['agy-opus-high', 'agy-sonnet-high', 'neon-high'] },
+      implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high', 'neon-xhigh'] },
     },
   });
   const cfg = h.config();
-  assert.equal(cfg.implementation.defaultProfile, 'pi-api-hydrogen-high');
-  assert.deepEqual(cfg.implementation.allowedProfiles, ['pi-api-hydrogen-high', 'pi-api-neon-high']);
+  assert.equal(cfg.implementation.defaultProfile, 'neon-high');
+  assert.deepEqual(cfg.implementation.allowedProfiles, ['neon-high', 'neon-xhigh']);
 
   const { flow } = await h.start({ size: 'M', dryStaff: true });
   await h.settle(); await h.settle();
   const adviseCall = h.calls.start.at(-1);
   assert.equal(adviseCall.profile, 'pi-api-neon-high');
-  assert.ok(adviseCall.task.prompt.includes('pi-api-neon-high'));
-  assert.ok(adviseCall.task.prompt.includes('pi-api-hydrogen-high'));
-  assert.ok(adviseCall.task.prompt.includes('swe-high'));
-  assert.ok(adviseCall.task.prompt.includes('deepseek-flash-high'));
-  assert.ok(adviseCall.task.prompt.includes('LAA_DSH_TOOLS_PROFILE=worker'));
-  assert.ok(adviseCall.task.prompt.includes('dsh-refuseless'));
+  assert.doesNotMatch(adviseCall.task.prompt, /pi-api-|agy-opus-|agy-sonnet-|hydrogen-|deepseek-/);
 
   const advisor = h.flows.get(flow.id).advisor;
   h.returns(advisor.sessionId, designReply({
@@ -981,12 +969,12 @@ test('override maps agy-opus/agy-sonnet packages to pi-api-hydrogen-high, blocks
   const dispatched = h.flows.get(flow.id);
   // None of agy-sonnet-high, deepseek-flash-high, or deepseek-uncensored-high leak through as parent flow packages.
   assert.deepEqual(dispatched.packages.map((p) => [p.id, p.profile]), [
-    ['wp1', 'pi-api-hydrogen-high'],
-    ['wp2', 'pi-api-hydrogen-high'],
-    ['wp3', 'pi-api-hydrogen-high'],
+    ['wp1', 'neon-high'],
+    ['wp2', 'neon-high'],
+    ['wp3', 'neon-high'],
   ]);
   const promptText = advisorTask({ flow: { ...dispatched, size: 'M', risk: [] }, config: cfg }).prompt;
-  assert.ok(promptText.includes('deepseek-flash-high') && promptText.includes('swe-high'));
+  assert.ok(promptText.includes('neon-high, neon-xhigh. Default neon-high'));
 });
 
 test('onMonetEvent fires once for new monet session.returned events and createSupervisorWaker debounces launchctl kicks', async (t) => {
@@ -1073,7 +1061,7 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   assert.equal(spawned[0].args[2], 'fast-wake');
 });
 
-test('a package whose profile cannot take a session falls back once to neon-high; mythos packages are never rewritten', async (t) => {
+test('legacy proposals normalize before dispatch; failed package launches never change seat or request ID', async (t) => {
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   process.env.LAA_GEMINI_API_OVERRIDE = '0';
   t.after(() => {
@@ -1081,8 +1069,8 @@ test('a package whose profile cannot take a session falls back once to neon-high
     else process.env.LAA_GEMINI_API_OVERRIDE = prev;
   });
 
-  // 1) Ordinary package rewritten to default (neon-high) once on model_choice_invalid.
-  const h = harness(t, { claudeMax: true, config: { implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', 'mythos-high'], defaultProfile: 'neon-high' } } });
+  // A stale proposal must never be attempted even once.
+  const h = harness(t, { claudeMax: true });
   h.failStart.set('hydrogen-high', 'model_choice_invalid');
   const { flow } = await h.start({ size: 'M' });
   await h.settle(); await h.settle();
@@ -1097,23 +1085,23 @@ test('a package whose profile cannot take a session falls back once to neon-high
   const current = h.flows.get(flow.id);
   const wp1 = current.packages.find((item) => item.id === 'wp1');
   assert.equal(wp1.profile, 'neon-high');
-  assert.deepEqual([wp1.profileFallback.from, wp1.profileFallback.code], ['hydrogen-high', 'model_choice_invalid']);
+  assert.equal(wp1.profileFallback, undefined);
+  assert.equal(wp1.requestedProfile, 'hydrogen-high');
   assert.equal(wp1.state, 'running');
   assert.notEqual(current.state, 'failed');
-  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['hydrogen-high', 'neon-high']);
+  assert.deepEqual(h.calls.start.filter((call) => call.requestId === `${flow.id}:wp1`).map((call) => call.profile), ['neon-high']);
 
-  // A fixed mythos package fails visibly without forwarding the task to the default provider.
-  for (const fixed of ['mythos-high']) for (const code of ['model_choice_invalid', 'profile_unsupported']) {
+  for (const code of ['model_choice_invalid', 'profile_unsupported', 'quota_exhausted', 'request_id_conflict']) {
+    const fixed = 'neon-xhigh';
     const mh = harness(t, { claudeMax: true, config: {
-      advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
-      implementation: { allowedProfiles: ['neon-high', 'hydrogen-high', fixed], defaultProfile: 'neon-high' },
+      advisorProfiles: [{ profile: 'neon-high', enabled: true }],
     } });
     mh.failStart.set(fixed, code);
     const { flow: mflow } = await mh.start({ requestId: `r-${fixed}-${code}`, size: 'M', dryStaff: true });
     await mh.settle(); await mh.settle();
     const madviser = mh.flows.get(mflow.id).advisor.sessionId;
     mh.returns(madviser, designReply({
-      packages: [{ id: 'wp1', requirement: 0, title: '設計｜重要デザイン', profile: fixed, repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'design direction' }],
+      packages: [{ id: 'wp1', requirement: 0, title: '設計｜低遅延最適化', profile: fixed, repo: '/Users/laa/dev/hermes-conduit', owns: ['docs/x.md'], after: [], purpose: 'p1', completion: 'c1', scope: 's1', prompt: 'design direction' }],
     }));
     await mh.settle(); await mh.settle(); await mh.settle();
     const mcurrent = mh.flows.get(mflow.id);
@@ -1122,7 +1110,7 @@ test('a package whose profile cannot take a session falls back once to neon-high
     assert.equal(mwp1.profileFallback, undefined);
     assert.equal(mcurrent.state, 'failed');
     assert.deepEqual([mcurrent.failure.step, mcurrent.failure.code], ['dispatch:wp1', code]);
-    assert.deepEqual(mh.calls.start.filter((call) => call.requestId === `${mflow.id}:wp1`).map((call) => call.profile), [fixed]);
+    assert.deepEqual(mh.calls.start.filter(call => call.requirementId).map(call => [call.profile, call.requestId]), [[fixed, `${mflow.id}:wp1`]]);
     assert.deepEqual(mh.inbox.list({ kind: 'flow.step' }).map((ev) => [ev.key, ev.packet.code]), [[`${mflow.id}:failed`, code]]);
   }
 
@@ -1130,7 +1118,6 @@ test('a package whose profile cannot take a session falls back once to neon-high
   {
     const ah = harness(t, { claudeMax: false, config: {
       advisorProfiles: [{ profile: 'neon-xhigh', enabled: true }],
-      implementation: { allowedProfiles: ['neon-high', 'neon-xhigh', 'hydrogen-high', 'pi-gpt-6.3-astra-max'], defaultProfile: 'neon-high' },
     } });
     const { flow: aflow } = await ah.start({ requestId: 'r-astra-parent-neon', size: 'M', dryStaff: true });
     await ah.settle(); await ah.settle();

@@ -122,28 +122,20 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         check(any(app, "settings.session-matrix.table").exists, "matrix table", app)
         // One combined label per row, so a seat can only match on its own row and route.
         let rows = [
-            "通常時、標準（実装・調査など）、S / M / L、Main Neon High、Sub DS1214 High、Adviser —、Preset Pro: Neon + V4.1 Flash (H) preset-neon-ds1214",
-            "通常時、セキュリティ、S / M / L、Main Neon High、Sub DS1214 High、Adviser —、Preset Pro: Neon + V4.1 Flash (H) preset-neon-ds1214",
-            "通常時、難所・重大、Hard / Critical、Main Neon XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Flagship: Neon + Astra + V4.1 Flash preset-neon-astra-helium",
-            "通常時、トレード・Gazania、全Tier、Main Neon XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Flagship: Neon + Astra + V4.1 Flash preset-neon-astra-helium",
-            "Google枠切れ時、標準（実装・調査など）、S / M、Main Opus 5.6 Medium、Sub DS1214 Medium、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (M) preset-opus-ds1214-medium",
-            "Google枠切れ時、難所・セキュリティ、L / Hard（セキュリティは S から）、Main Opus 5.6 High、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (H) preset-opus-ds1214-high",
-            "Google枠切れ時、重大・トレード・Gazania、Critical（トレードは全Tier）、Main Opus 5.6 XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 XHigh + V4.1 Flash (H) preset-opus-work-xhigh",
-            "共通、デザイン・UI・3D・Studio、S / M、Main Opus 5.6 Medium、Sub DS1214 Medium、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (M) preset-opus-ds1214-medium",
-            "共通、デザインの難所、L / Hard（セキュリティを含めば S から）、Main Opus 5.6 High、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 + V4.1 Flash (H) preset-opus-ds1214-high",
-            "共通、重大なデザイン・重要な3D、Critical（重要な3D・トレードを含めば全Tier）、Main Opus 5.6 XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Claude · Opus 5.6 XHigh + V4.1 Flash (Iris design) preset-opus56-xhigh",
-            "共通、レビュー・検収、S / M、Main Astra High、Sub —、Adviser —、Preset —",
-            "共通、難所のレビュー・検収、L / Hard / Critical、Main Astra XHigh、Sub —、Adviser —、Preset —",
-            "共通、定期作業、M、Main Hydrogen Medium、Sub —、Adviser —、Preset —",
-            "共通、定期作業、L、Main Hydrogen High、Sub —、Adviser —、Preset —",
+            "通常時、小規模、S、Main Neon High、Sub DS1214 High、Adviser —、Preset Small: Neon High + V4.1 Flash preset-helium-ds1214",
+            "通常時、標準（実装・調査など）、M / L、Main Neon High、Sub DS1214 High、Adviser —、Preset Medium: Neon High + V4.1 Flash preset-neon-ds1214",
+            "通常時、難所・重大、Hard / Critical、Main Neon XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Large: Neon XHigh + Astra, Opus 5.6 & V4.1 Flash preset-neon-astra-helium",
+            "通常時、トレード・重要な3D、全Tier、Main Neon XHigh、Sub DS1214 High、Adviser Astra XHigh、Preset Large: Neon XHigh + Astra, Opus 5.6 & V4.1 Flash preset-neon-astra-helium",
+            "通常時、定期作業、M / L、Main Neon High、Sub —、Adviser —、Preset —",
+            "Google枠切れ時、自動起動を保留、全Tier、Main —、Sub —、Adviser —、Preset —",
         ]
         for label in rows {
             let match = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
             check(match.exists, "matrix \(label)", app)
         }
-        for title in ["通常時", "Google枠切れ時", "共通"] {
+        for title in ["通常時", "Google枠切れ時"] {
             let header = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, "選定です")).firstMatch
-            let conditional = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, "通常時の代わり")).firstMatch
+            let conditional = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", title, "利用枠の回復")).firstMatch
             check(header.exists || conditional.exists, "route \(title)", app)
         }
         checkMatrixLayout(app)
@@ -153,12 +145,12 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         XCTAssertLessThan(first.frame.minX, app.frame.minX, "table did not scroll sideways")
         capture("settings-session-matrix-scrolled")
         drag(app, at: first, from: 0.15, to: 0.95)
-        for (name, label) in [("exhausted", rows[6]), ("common", rows[13])] {
+        for (name, label) in [("exhausted", rows[5]), ("routine", rows[4])] {
             let row = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
             check(reveal(row, in: app), "matrix reveal \(name)", app)
             capture("settings-session-matrix-\(name)")
         }
-        let policy = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "bridge-subscriptions-v2 (2026-12-22)")).firstMatch
+        let policy = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "bridge-subscriptions-v3")).firstMatch
         check(reveal(policy, in: app), "matrix policy version", app)
         capture("settings-session-matrix-notes")
     }
@@ -173,10 +165,8 @@ final class LAASettingsSixItemsUITests: XCTestCase {
     /// Rows are stacked in order, never overlap, and leave no blank band around them.
     private func checkMatrixLayout(_ app: XCUIApplication) {
         let ids = [
-            "route.normal", "row.standard", "row.security", "row.critical", "row.trading",
-            "route.google-exhausted", "row.exhausted-standard", "row.exhausted-hard", "row.exhausted-critical",
-            "route.common", "row.design", "row.design-hard", "row.design-critical", "row.review", "row.review-hard",
-            "row.routine", "row.routine-large",
+            "route.normal", "row.small", "row.standard", "row.critical", "row.trading", "row.routine",
+            "route.google-exhausted", "row.exhausted",
         ]
         let frames = ids.map { any(app, "settings.session-matrix.\($0)").frame }
         for index in frames.indices.dropFirst() {
@@ -185,7 +175,7 @@ final class LAASettingsSixItemsUITests: XCTestCase {
             XCTAssertLessThanOrEqual(gap, 40, "blank band before \(ids[index])")
         }
         let header = app.staticTexts["Task / Tier"].firstMatch.frame
-        let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Googleの利用枠の有無")).firstMatch.frame
+        let hint = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Googleの利用枠が切れても")).firstMatch.frame
         XCTAssertGreaterThanOrEqual(header.minY, hint.maxY, "table header overlaps the intro")
         XCTAssertLessThanOrEqual(header.minY - hint.maxY, 120, "blank band above the table")
         let workers = app.staticTexts["Workers"].firstMatch.frame
@@ -200,7 +190,7 @@ final class LAASettingsSixItemsUITests: XCTestCase {
         check(any(app, "settings.session-matrix.detail").waitForExistence(timeout: 10), "matrix detail", app)
         checkMatrixLayout(app)
         capture("settings-session-matrix-large-text")
-        let conditional = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Google枠切れ時", "通常時の代わり")).firstMatch
+        let conditional = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Google枠切れ時", "利用枠の回復")).firstMatch
         check(reveal(conditional, in: app, maxSwipes: 40), "conditional route at large text", app)
         XCTAssertGreaterThanOrEqual(conditional.frame.minX, app.frame.minX)
         XCTAssertLessThanOrEqual(conditional.frame.maxX, app.frame.maxX)

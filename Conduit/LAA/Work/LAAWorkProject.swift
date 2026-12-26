@@ -169,7 +169,7 @@ struct LAAWorkProjectEditor: View {
     }
     private var defaultModelSection: some View {
         Section(LAAWorkPresentation.japanese("新しい会話の既定モデル")) {
-            let choices = options?.switchingOptions
+            let choices = options?.parentOptions(projectDefault: true)
             let selected = choices?.profiles.first { $0.id == defaultProfile }
             let model = LAAWorkModelSelection.model(of: defaultProfile, in: choices)
             let groups = LAAWorkModelSelection.harnesses(LAAWorkModelSelection.models(choices), picker: choices)

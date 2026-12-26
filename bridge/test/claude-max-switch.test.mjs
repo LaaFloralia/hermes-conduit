@@ -133,7 +133,7 @@ function assertIndependentPickerRoutes(opts) {
   assert.ok(!opts.harnesses.some(h => h.id === 'devin' || h.id === 'pi-local' || h.id === 'local'));
   assert.ok(!opts.profiles.some(p => p.provider === 'claude' && p.model === 'claude-opus-5-5'));
   assert.ok(!opts.profiles.some(p => p.model === 'claude-sonnet-5-6'));
-  const ultra = opts.profiles.filter(p => p.id.startsWith('agy-opus-'));
+  const ultra = opts.switchProfiles.filter(p => p.id.startsWith('agy-opus-'));
   assert.deepEqual(ultra.map(p => p.id), ['agy-opus-medium', 'agy-opus-high']);
   assert.ok(ultra.every(p => p.provider === 'antigravity' && p.model === 'claude-opus-5-5'
     && p.manual && !p.metered && p.label.includes('Google AI Ultra')));
@@ -153,10 +153,11 @@ test('Claude Max uses Pi for every Work model and preset, including cold and leg
     assert.ok(options.harnesses.some(h => h.id === 'pi' && h.kind === 'pi'));
     const rows = options.models.filter(row => row.provider === 'claude');
     assert.deepEqual(rows.filter(row => !row.preset).map(row => row.model), ['claude-opus-5-6']);
-    assert.equal(rows.filter(row => row.preset).length, 1);
+    assert.equal(rows.filter(row => row.preset).length, 0);
     assert.ok(rows.every(row => row.harnessId === 'pi' && row.harness === 'pi'));
-    for (const profiles of [options.profiles, options.switchProfiles]) {
-      const max = profiles.filter(p => p.provider === 'claude');
+    assert.ok(!options.profiles.some(p => p.provider === 'claude'));
+    {
+      const max = options.switchProfiles.filter(p => p.provider === 'claude');
       assert.ok(max.length >= rows.length);
       assert.ok(max.every(p => p.harness === 'pi' && !p.fast && !p.fastHarness));
     }
@@ -184,19 +185,20 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(opts.chat.models.filter(m => m.provider === 'claude').every(m => m.chatProvider === 'laa-pi'));
   assert.ok(!opts.harnesses.some((h) => h.id === 'devin'));
   assert.ok(!opts.harnesses.some(h => h.id === 'claude'));
-  assert.ok(opts.profiles.some((p) => p.provider === 'pi-claude-api' && p.manual === true && p.metered === true));
-  assert.ok(opts.profiles.some((p) => p.provider === 'devin-cloud' && p.manual === true && p.metered === true));
+  assert.ok(opts.switchProfiles.some((p) => p.provider === 'pi-claude-api' && p.manual === true && p.metered === true));
+  assert.ok(opts.switchProfiles.some((p) => p.provider === 'devin-cloud' && p.manual === true && p.metered === true));
   assert.ok(!opts.profiles.some((p) => p.id.startsWith('agy-sonnet-')));
-  assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
+  assert.ok(opts.switchProfiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
   assert.ok(!opts.profiles.some((p) => p.id === 'dots-max' || p.provider === 'dots'), 'Dots is retired from Hortensia');
   assert.ok(!opts.switchProfiles.some((p) => p.id === 'dots-max'));
   // Owner 2026-12-21 (uid=1eab3ec8a5a4493dbdfaea82a092371a): active Colab best-practice models
   // (Muse Glimmer 1.5 30B Standard & CHiPS-Abliterated) are published on Session + Chat pickers;
   // legacy Colab Qwen4/Gemma4/Huihui remain excluded from Session picker.
-  assert.ok(opts.profiles.some((p) => p.id === 'pi-colab-muse-glimmer-std-medium'), 'Muse Glimmer Standard must be present in Session picker');
-  assert.ok(opts.profiles.some((p) => p.id === 'pi-colab-muse-glimmer-chips-medium'), 'Muse Glimmer CHiPS-Abliterated must be present in Session picker');
+  assert.ok(opts.switchProfiles.some((p) => p.id === 'pi-colab-muse-glimmer-std-medium'));
+  assert.ok(opts.switchProfiles.some((p) => p.id === 'pi-colab-muse-glimmer-chips-medium'));
   assert.ok(!opts.profiles.some((p) => p.id === 'pi-colab-qwen4-huihui-medium'), 'removed Huihui Colab profile must stay absent');
-  const uncensoredSession = opts.profiles.filter((p) => p.uncensored === true);
+  assert.deepEqual(opts.profiles.filter(p => p.uncensored).map(p => p.id), ['preset-uncensored-abliterated']);
+  const uncensoredSession = opts.switchProfiles.filter((p) => p.uncensored === true);
   assert.deepEqual(uncensoredSession.map((p) => [p.id, p.provider, p.model, p.manual, p.nonConfidential]), [
     ['pi-deepseek-1214-abliterated-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated', true, true],
     ['pi-deepseek-1214-abliterated-fast-high', 'pi-refuseless', 'deepseek-v4.1-flash-abliterated-fast', true, true],
@@ -210,17 +212,12 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     'preset-neon-astra-helium',
     'preset-neon-ds1214',
     'preset-helium-ds1214',
-    'preset-opus-ds1214-medium',
-    'preset-opus-ds1214',
-    'preset-opus-ds1214-xhigh',
-    'preset-astra-ds1214',
     'preset-uncensored-abliterated',
   ].sort();
   assert.deepEqual(allPresets.map(p => p.id).sort(), expected);
   assert.deepEqual(opts.switchProfiles.filter(p => p.preset === true).map(p => p.id).sort(), expected);
-  assert.equal(opts.models.filter(m => m.preset === true).length, 7, 'exactly 7 Orchestrator+Swarm preset rows in Model Picker');
-  const opusPresetRow = opts.models.find(m => m.presetId === 'preset-opus-ds1214');
-  assert.deepEqual(opusPresetRow?.efforts, ['medium', 'high', 'xhigh']);
+  assert.equal(opts.models.filter(m => m.preset === true).length, 5);
+  assert.equal(allPresets.find(p => p.id === 'preset-helium-ds1214').presetParentProfile, 'neon-high');
   assert.ok(!opts.profiles.some(p => p.effort === 'max'), 'Effort: Max is strictly forbidden across all picker profiles');
   assert.ok(allPresets.some((p) => p.id === 'preset-carbon-flagship' && p.provider === 'antigravity' && p.manual === true), 'Apex Carbon preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
@@ -228,15 +225,15 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
-  const parent = 'opus-medium';
+  const parent = 'neon-high';
   // Automatic implementation packages are parents, not attached workers.
   assert.equal(pickAdvisor(cfg), 'pi-gpt-6.3-astra-xhigh');
   assert.equal(pickAdvisor(cfg, { after: 'pi-gpt-6.3-astra-xhigh' }), 'neon-xhigh');
   assert.deepEqual(cfg.problems, []);
-  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'opus-high', 'opus-xhigh', 'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-xhigh']);
+  assert.deepEqual(cfg.implementation.allowedProfiles, [parent, 'neon-xhigh']);
   assert.equal(cfg.implementation.defaultProfile, parent);
   assert.equal(cfg.verifier.route, direct);
-  for (const profile of ['neon-high', direct, parent]) {
+  for (const profile of ['opus-medium', direct, parent]) {
     assert.equal(routePackageProfile({ profile }, cfg.implementation).profile, parent);
   }
   // DeepInfra DS1214 (pi-deepinfra) added as active manual non-confidential Session/Chat pick;
@@ -269,7 +266,8 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     'pi-deepseek-1214-abliterated-high',
     'pi-deepseek-1214-abliterated-fast-high',
   ]);
-  for (const profiles of [opts.profiles, opts.switchProfiles]) {
+  {
+    const profiles = opts.switchProfiles;
     for (const pid of allowedManualGoSession) {
       assert.equal(profiles.find((p) => p.id === pid), undefined, `On Hold Session profile ${pid} must be excluded (2026-12-20)`);
     }
@@ -293,8 +291,8 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     assert.equal(refHit.uncensored, true);
     assert.notEqual(refHit.id, opts.defaultProfile);
     assert.ok(
-      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && (provider === 'antigravity' || (provider === 'claude' && /^preset-opus-ds1214(?:-(medium|xhigh))?$/.test(id)) || (provider === 'pi' && id === 'preset-astra-ds1214' && model === 'preset:astra-ds1214'))) && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
-      'only DeepInfra/Fireworks DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity, Claude or Astra Orchestrator+Swarm presets may reference DS1214',
+      !profiles.some(({ id, model, preset, provider }) => !allowedManualSessionDeepSeekEmber.has(id) && !(preset === true && provider === 'antigravity') && /deepseek|ds[-_ ]?1214|muse-ember/i.test(`${id} ${model}`)),
+      'only DeepInfra/Fireworks DS1214, On-Hold OpenCode Go DS1214 Fast/Ember 1.1, Refuseless DS1214 Abliterated, and approved Antigravity Orchestrator+Swarm presets may reference DS1214',
     );
     assert.ok(
       !profiles.some(({ id, provider, model }) => /pi-local|colab-qwen|colab-gemma|laa-colab-open-llm-(?:qwen|gemma)|ollama|lmstudio|local-qwen|qwen3\.5(?::|-abliterated)|qwen3:4b/i.test(`${id} ${provider} ${model}`)),
@@ -307,8 +305,8 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   const adv = advisorTask({ flow, config: cfg });
   const ruleLine = adv.prompt.split('\n').find((line) => line.startsWith('- "profile" is one of:'));
   assert.ok(ruleLine.includes(cfg.implementation.allowedProfiles.join(', ')));
-  assert.match(ruleLine, /Opus 5.6.*Medium normally.*XHigh.*important 3D.*Max is manual only/);
-  assert.doesNotMatch(ruleLine, /default to Neon/i);
+  assert.match(ruleLine, /Default neon-high.*Wait for Google quota recovery/);
+  assert.doesNotMatch(ruleLine, /opus|astra|carbon|pi-api/i);
   assert.ok(!ruleLine.includes('mythos-high'));
 
   const brief = packageTask({
@@ -321,33 +319,35 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(!brief.prompt.includes('dec_329268062cd96875'));
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
-  for (const [domain, tier, profile] of [['architecture','S','opus-medium'],['implementation','M','opus-medium'],['security','Hard','opus-high'],['design','L','opus-high'],['trading','L','opus-xhigh']]) {
+  for (const [domain, tier, profile] of [['architecture','S','neon-high'],['implementation','M','neon-high'],['security','Hard','neon-xhigh'],['design','L','neon-high'],['trading','L','neon-xhigh']]) {
     const result = planRoute({ domain, tier }, { registry: liveTable });
     assert.equal(result.profile, profile);
-    assert.equal(result.worker, 'pi-opengateway-deepseek-flash-santa-' + (profile === 'opus-medium' ? 'medium' : 'high'));
+    assert.equal(result.worker, 'pi-opengateway-deepseek-flash-santa-high');
     assert.equal(result.fallback, null);
-    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? profile : result.worker);
+    const sub = ['S', 'M'].includes(tier) ? result.worker.replace(/-high$/, '-medium') : result.worker;
+    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? 'opus-high' : sub);
   }
-  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'opus-high');
-  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable}).profile, 'opus-56-xhigh');
-  for (const rows of [opts.profiles, opts.switchProfiles]) {
+  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'neon-xhigh');
+  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable, isChild: true}).profile, 'opus-56-xhigh');
+  {
+    const rows = opts.switchProfiles;
     assert.ok(rows.some(row => row.id === 'opus-56-xhigh' && row.model === 'claude-opus-5-6' && row.effort === 'xhigh' && row.provider === 'claude'));
     assert.ok(!rows.some(row => row.id === 'opus-56-max' || row.id === 'opus-max'));
   }
   const missingDesign = structuredClone(liveTable);
   delete missingDesign.profiles['opus-56-xhigh'];
-  assert.deepEqual(planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missingDesign}), {hold:'studio_route_unavailable'});
+  assert.deepEqual(planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missingDesign, isChild:true}), {hold:'studio_route_unavailable'});
   const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
-  assert.equal(small.profile, 'opus-medium');
-  assert.equal(small.preset, 'preset-opus-ds1214');
-  assert.equal(small.worker, 'pi-opengateway-deepseek-flash-santa-medium');
-  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker);
+  assert.equal(small.profile, 'neon-high');
+  assert.equal(small.preset, 'preset-helium-ds1214');
+  assert.equal(small.worker, 'pi-opengateway-deepseek-flash-santa-high');
+  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker.replace(/-high$/, '-medium'));
   const normal = structuredClone(liveTable);
   normal.dispatch.claudeWork.surge = false;
-  for (const [tier, effort] of [['S','medium'],['Hard','high']]) {
+  for (const [tier, effort] of [['S','high'],['Hard','xhigh']]) {
     const pair = planRoute({domain:'implementation', tier}, {registry:normal});
-    assert.equal(pair.profile, 'opus-' + effort);
-    assert.ok(pair.worker.endsWith('-' + effort));
+    assert.equal(pair.profile, 'neon-' + effort);
+    assert.ok(pair.worker.endsWith('-high'));
   }
   for (const [domain, tier, expectedChild] of [
     ['architecture', 'S', 'pi-opengateway-deepseek-flash-santa-high'],
@@ -375,9 +375,9 @@ test('claudeMax=off: sessionOptionsFrom and retainedProfile exclude all Claude-s
     assert.ok(!opts.models.some((m) => m.provider === 'claude'));
     assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
     assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));
-    assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-medium'), 'Antigravity 3p agy-opus-medium stays');
-    assert.ok(opts.profiles.some((p) => p.id === 'agy-opus-high'), 'Antigravity 3p agy-opus-high stays');
-    assert.ok(opts.profiles.some((p) => p.id === 'hydrogen-high'));
+    assert.ok(opts.switchProfiles.some((p) => p.id === 'agy-opus-medium'), 'Antigravity 3p agy-opus-medium stays');
+    assert.ok(opts.switchProfiles.some((p) => p.id === 'agy-opus-high'), 'Antigravity 3p agy-opus-high stays');
+    assert.ok(opts.switchProfiles.some((p) => p.id === 'hydrogen-high'));
   }
 
   // Legacy (non-picker) table also respects claudeMax=false and never defaults to opus-high.
@@ -406,7 +406,7 @@ test('claudeMax=off: sessionOptionsFrom and retainedProfile exclude all Claude-s
   assert.equal(res.status, 200);
   assert.equal(res.body.data.defaultProfile, 'neon-high');
   assert.ok(!res.body.data.profiles.some((p) => p.provider === 'claude' || isClaudeSubscriptionProfile(p.id)));
-  assert.ok(res.body.data.profiles.some((p) => p.id === 'agy-opus-medium'));
+  assert.ok(res.body.data.switchProfiles.some((p) => p.id === 'agy-opus-medium'));
 });
 
 test('claudeMax=off: auto-router never emits Claude-subscription or Opus profiles, resolves advisers to neon-xhigh, and stays Neon/Hydrogen', async (t) => {
@@ -436,17 +436,11 @@ test('claudeMax=off: auto-router never emits Claude-subscription or Opus profile
     }
   }
 
-  // Simple implementation/architecture start on hydrogen-high with hydrogen-medium fallback.
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'S' }, { claudeMax: false, registry: offRegistry }), {
-    profile: 'hydrogen-high', fallback: 'hydrogen-medium', worker: null, advisor: null,
-  });
-  assert.deepEqual(planRoute({ domain: 'design', tier: 'L' }, { claudeMax: false, registry: offRegistry }), {
-    profile: 'neon-high', fallback: null, worker: 'hydrogen-high', advisor: 'neon-xhigh',
-  });
-  assert.deepEqual(planRoute({ domain: 'implementation', tier: 'Hard' }, { claudeMax: false, registry: offRegistry }), {
-    profile: 'neon-xhigh', fallback: 'hydrogen-high', worker: 'W3', advisor: 'neon-xhigh',
-  });
-  assert.equal(planRoute({ domain: 'security', tier: 'S' }, { claudeMax: false, registry: offRegistry }).profile, 'hydrogen-medium');
+  for (const [domain, tier, expected] of [['implementation','S','neon-high'], ['design','L','neon-high'], ['implementation','Hard','neon-xhigh'], ['security','S','neon-high']]) {
+    const result = planRoute({ domain, tier }, { claudeMax: false, registry: offRegistry });
+    assert.equal(result.profile, expected);
+    assert.equal(result.fallback, null);
+  }
 
   // Children: Claude parent holds; Google parent uses Hydrogen/Neon, design -> neon-high/neon-xhigh.
   assert.equal(planRoute({ domain: 'implementation', tier: 'M' }, { isChild: true, parentProvider: 'claude', claudeMax: false }).hold, 'child_transport_unavailable');
@@ -465,8 +459,8 @@ test('claudeMax=off: auto-router never emits Claude-subscription or Opus profile
 
   // admitRoute: when hydrogen-high is blocked or unoffered, falls back to hydrogen-medium.
   const raw = { schema: 'laa.quota-gate.v1' };
-  const simplePlan = planRoute({ domain: 'implementation', tier: 'S' }, { claudeMax: false, registry: offRegistry });
-  const exhausted = await admitRoute(simplePlan, {
+  const simplePlan = planRoute({ domain: 'implementation', tier: 'S' }, { isChild: true, parentProvider: 'antigravity', claudeMax: false, registry: offRegistry });
+  const exhausted = await admitRoute(simplePlan, { workParent: false,
     offered: (id) => ({ id, provider: 'antigravity' }),
     quotaError: quotaBlockedError,
     check: async (id) => (id === 'hydrogen-high' ? { decision: 'block', reason: 'agy_gemini_exhausted', raw } : { decision: 'allow' }),
@@ -474,14 +468,14 @@ test('claudeMax=off: auto-router never emits Claude-subscription or Opus profile
   assert.equal(exhausted.offered.id, 'hydrogen-medium');
   assert.equal(exhausted.substitution.reason, 'agy_gemini_exhausted');
 
-  const noHigh = await admitRoute(simplePlan, {
+  const noHigh = await admitRoute(simplePlan, { workParent: false,
     offered: (id) => (id === 'hydrogen-medium' ? { id, provider: 'antigravity' } : null),
     quotaError: quotaBlockedError,
     check: async () => ({ decision: 'allow' }),
   });
   assert.equal(noHigh.offered.id, 'hydrogen-medium');
 
-  // End-to-end session service with switch-off modelsFile: auto-routes to hydrogen-high, rejects opus-medium.
+  // End-to-end session service with switch-off modelsFile: auto-routes to neon-high, rejects opus-medium.
   const modelsFile = join(dir, 'models-off.json');
   writeFileSync(modelsFile, JSON.stringify(offRegistry));
   const choices = sessionOptionsReader({ file: modelsFile });
@@ -495,12 +489,12 @@ test('claudeMax=off: auto-router never emits Claude-subscription or Opus profile
       supportsParent: true,
       create: async (req) => {
         launched.push(req.profile);
-        return { sessionId: `work-${launched.length}`, requested: { profile: req.profile, provider: 'antigravity', model: 'gemini-4-hydrogen', effort: 'high' } };
+        return { sessionId: `work-${launched.length}`, requested: { profile: req.profile, provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' } };
       },
     },
   });
   const auto = await service.createSession({ body: { requestId: 'auto-1', prompt: 'patch x.mjs' }, deviceId: 'owner', owner: true });
-  assert.equal(auto.session.profile, 'hydrogen-high');
+  assert.equal(auto.session.profile, 'neon-high');
   assert.equal(auto.session.autoRoute.advisor, null);
   await assert.rejects(
     service.createSession({ body: { requestId: 'explicit-opus', profile: 'opus-medium', prompt: 'hi' }, deviceId: 'owner', owner: true }),
@@ -522,7 +516,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   // Exercise the legacy mixed-seat policy independently of the live Workspace-only policy.
   const legacy = JSON.parse(readFileSync('/Users/laa/hq/harness/requirement-flow.json', 'utf8'));
   legacy.advisorProfiles = ['pi-gpt-6.3-astra-high', 'neon-xhigh'];
-  legacy.implementation = { defaultProfile:'neon-high', allowedProfiles:['neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium'] };
+  legacy.implementation = { defaultProfile:'neon-high', allowedProfiles:['neon-high', 'neon-xhigh'] };
   legacy.verifier = {profile:'laa-reviewer',route:'pi-gpt-6.3-astra-high',fallbackRoute:'neon-xhigh'};
   writeFileSync(flowOverride, JSON.stringify(legacy));
 
@@ -535,7 +529,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   ]);
   assert.equal(cfgOff.implementation.defaultProfile, 'neon-high');
   assert.deepEqual(cfgOff.implementation.allowedProfiles, [
-    'neon-high', 'neon-xhigh', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-max', 'hydrogen-high', 'hydrogen-medium',
+    'neon-high', 'neon-xhigh',
   ]);
   assert.equal(cfgOff.verifier.route, 'pi-gpt-6.3-astra-high');
   assert.equal(cfgOff.verifier.fallbackRoute, 'neon-xhigh');
@@ -559,34 +553,34 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   assert.equal(reloaded.claudeMax, false);
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(JSON.stringify(reloaded)), false);
 
-  // Seat gate under claudeMax=off: unjustified neon-xhigh -> neon-high; simple -> hydrogen-high; legacy Opus -> Neon/Hydrogen.
+  // All simple and legacy work stays on Neon High regardless of subscription status.
   const offAllowed = cfgOff.implementation.allowedProfiles;
   const offNo3p = ['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'];
   assert.deepEqual(routePackageProfile({ title: 'Bridge｜実装と検証', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }), {
     profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh',
   });
-  assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'neon-xhigh');
+  assert.equal(routePackageProfile({ title: 'HP｜ブランド配色デザイン刷新', profile: 'neon-xhigh' }, { allowedProfiles: offAllowed, claudeMax: false }).profile, 'neon-high');
   assert.deepEqual(routePackageProfile({ title: 'Astrantia｜Iris強化とデザイン刷新', profile: 'neon-high' }, { allowedProfiles: offAllowed, claudeMax: false }), {
-    profile: 'neon-xhigh', rule: 'studio_neon_parent', from: 'neon-high',
+    profile: 'neon-high', rule: null, from: 'neon-high',
   });
   assert.deepEqual(routePackageProfile({ title: 'HQ文書｜記録整理', profile: 'neon-high' }, { allowedProfiles: offAllowed, claudeMax: false }), {
-    profile: 'hydrogen-high', rule: 'light_to_hydrogen', from: 'neon-high',
+    profile: 'neon-high', rule: null, from: 'neon-high',
   });
   assert.deepEqual(routePackageProfile({ title: '小さい修正', profile: 'neon-high' }, { allowedProfiles: offNo3p, synthesized: true, claudeMax: false }), {
-    profile: 'hydrogen-high', rule: 'small_flow_to_hydrogen', from: 'neon-high',
+    profile: 'neon-high', rule: null, from: 'neon-high',
   });
   for (const [from, expected] of [
-    ['mythos-high', 'neon-xhigh'],
+    ['mythos-high', 'neon-high'],
     ['opus-max', 'neon-high'],
     ['opus-high', 'neon-high'],
-    ['opus-medium', 'hydrogen-high'],
-    ['sonnet-medium', 'hydrogen-high'],
+    ['opus-medium', 'neon-high'],
+    ['sonnet-medium', 'neon-high'],
   ]) {
     const out = routePackageProfile({ title: 'HQ文書｜整理', profile: from }, { allowedProfiles: offAllowed, claudeMax: false });
     assert.equal(out.profile, expected, `off seat gate for ${from}`);
     assert.equal(isClaudeSubscriptionProfile(out.profile), false);
   }
-  assert.equal(routePackageProfile({ title: 'HQ文書｜整理', profile: 'opus-medium' }, { allowedProfiles: offNo3p, claudeMax: false }).profile, 'hydrogen-high');
+  assert.equal(routePackageProfile({ title: 'HQ文書｜整理', profile: 'opus-medium' }, { allowedProfiles: offNo3p, claudeMax: false }).profile, 'neon-high');
 
   // Flow prompts under claudeMax=off: zero Claude-subscription or Opus ids in advisorTask and packageTask.
   const flow = { id: 'flw_off', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
@@ -595,7 +589,7 @@ test('claudeMax=off: flow config loader, seat gate, and prompts contain zero Cla
   assert.ok(advOff.prompt.includes(offAllowed.join(', ')));
   assert.ok(advOff.prompt.includes('Leave delegation entirely to each parent'));
   assert.ok(!advOff.prompt.includes('agy-opus-'));
-  assert.ok(advOff.prompt.includes('hydrogen-high'));
+  assert.ok(!advOff.prompt.includes('hydrogen-high'));
 
   const briefOff = packageTask({
     pkg: { id: 'wp1', profile: 'neon-high', title: 'テスト', prompt: 'do', repo: null, owns: [], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'v' },
@@ -625,7 +619,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   writeFileSync(modelsFile, JSON.stringify(off));
 
   const opts = sessionOptionsFrom(off);
-  assert.equal(opts.defaultProfile, 'pi-neon-high');
+  assert.equal(opts.defaultProfile, 'neon-high');
   const offNoPiMandatory = structuredClone(off);
   offNoPiMandatory.dispatch.googleRoute.mandatoryAllRoutes = false;
   assert.equal(sessionOptionsFrom(offNoPiMandatory).defaultProfile, 'neon-high');
@@ -634,7 +628,7 @@ test('claudeMax=off: cloned real HQ models.json with claudeMax=false yields zero
   assert.ok(!opts.harnesses.some((h) => h.id === 'claude'));
   assert.ok(!opts.chat.models.some((m) => m.provider === 'claude'));
   assertIndependentPickerRoutes(opts);
-  assert.ok(opts.profiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
+  assert.ok(opts.switchProfiles.some((p) => p.id === 'pi-gpt-6.3-astra-high'));
 
   const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', modelsFile, apiOverride: false });
   assert.equal(cfg.claudeMax, false);

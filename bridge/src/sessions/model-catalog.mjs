@@ -352,7 +352,8 @@ function restrictionSummaryForPickerRow(row, { chatProvider, supersededBy, isOrc
 }
 
 export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), disabledHarnesses = new Set() } = {}) {
-  const valid = Array.isArray(optionsResult?.models) && optionsResult.models.length > 0 && optionsResult.defaultProfile != null;
+  const valid = Array.isArray(optionsResult?.models) && optionsResult.models.length > 0;
+  const parentEfforts = new Map(optionsResult?.profiles?.map(p => [p.id, p.effort]));
   const pools = table?.pools ?? {};
   const chatModels = Array.isArray(optionsResult?.chat?.models) ? optionsResult.chat.models : [];
   const chatWinnerByKey = new Map();
@@ -411,6 +412,11 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
         { chatProvider, supersededBy, isOrchestrator },
       );
 
+      const parentProfiles = row.profiles.filter(id => parentEfforts.has(id));
+      if (parentProfiles.length === 0 && row.surfaces.includes('session')) {
+        restrictions.workParent = 'forbidden';
+        restrictions.reason = '新規Work親Sessionでは使用できません';
+      }
       const entryEfforts = stripMax(row.efforts);
       entries.push({
         id,
@@ -429,6 +435,8 @@ export function buildCanonicalCatalog(table, optionsResult, { now = new Date(), 
         chatEfforts,
         defaultEffort: stripMaxDefault(row.defaultEffort, entryEfforts),
         profiles: [...row.profiles],
+        parentProfiles,
+        parentEfforts: parentProfiles.map(id => parentEfforts.get(id)),
         chatProvider: supersededBy ? null : chatProvider,
         supersededBy,
         manual: row.manual === true,
@@ -502,6 +510,8 @@ export function entriesForContext(catalog, context, opts = {}) {
 
       if (!entry.surfaces.includes('session')) {
         reason = r.reason ?? 'Work Sessionでは使用できません';
+      } else if (context === 'session_new' && !isChild && entry.parentProfiles?.length === 0) {
+        reason = '新規Work親Sessionでは使用できません';
       } else if (context === 'session_switch' && persistent) {
         reason = 'Persistent Sessionではモデル・提供元を変更できません';
       } else if (context === 'session_switch' && !canChangeModel) {
@@ -545,7 +555,10 @@ export function entriesForContext(catalog, context, opts = {}) {
     }
 
     if (reason) disabled.push({ entry, reason });
-    else eligible.push(entry);
+    else if (context === 'session_new' && !opts.isChild && entry.parentProfiles) {
+      eligible.push({ ...entry, profiles: entry.parentProfiles, efforts: entry.parentEfforts,
+        defaultEffort: entry.parentEfforts.includes(entry.defaultEffort) ? entry.defaultEffort : entry.parentEfforts[0] });
+    } else eligible.push(entry);
   }
 
   return {

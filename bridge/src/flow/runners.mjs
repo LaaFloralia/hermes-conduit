@@ -9,6 +9,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { parseMeetingReply } from './parse.mjs';
+import { FLOW_PARENTS } from './routing.mjs';
 
 // The Bridge runs under launchd with PATH=/usr/bin:/bin:/usr/sbin:/sbin, so the
 // binary is always an absolute path from the configuration. The staff member's
@@ -75,6 +76,7 @@ export function createRunners({ config, sessions, attach = null, oneshot = runHe
     // Start (or find again) a Work session of the flow. `requestId` makes a
     // retried step reconcile with the session it already started.
     async startSession({ requestId, projectId, requirementId = null, profile, name, task, launchRole = null }) {
+      if (launchRole !== 'advisor' && !FLOW_PARENTS.includes(profile)) throw new Error('model_choice_invalid');
       const { session, created } = await sessions.createSession({ deviceId: 'requirement-flow', flow: true, launchRole, body: {
         requestId, projectId, ...(requirementId ? { requirementId } : {}), profile, name, mode: config().session.mode,
         prompt: task.prompt, purpose: task.purpose, completion: task.completion, scope: task.scope, returnTo: task.returnTo,

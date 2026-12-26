@@ -48,22 +48,17 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
 
   assert.equal(rec.schema, CANONICAL_CATALOG_SCHEMA);
   assert.equal(rec.valid, true);
-  assert.equal(rec.sessionNewEqualsSwitch, true);
+  assert.equal(rec.sessionNewEqualsSwitch, false);
   assert.equal(rec.chatRegularEqualsStaffBulk, true);
   // Owner 2026-12-24: OpenGateway Santa/Eco replaces DeepInfra + 2 Fireworks (-1),
   // Antigravity Ultra reverted to Opus 5.5, Pi Sonnet 5.6 (sub + API) removed (-2).
   const presetCount = table.orchestratorPresets.length;
   const nonPresetSession = rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:'));
-  assert.equal(rec.entrances.sessionNew.eligibleCount, 18 + presetCount);
+  assert.equal(rec.entrances.sessionNew.eligibleCount, 2 + presetCount);
   assert.equal(rec.entrances.sessionSwitch.eligibleCount, 18 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
-  assert.equal(nonPresetSession.length, 18);
-  assert.ok(nonPresetSession.includes('antigravity:claude-opus-5-5'));
-  assert.ok(!nonPresetSession.includes('antigravity:claude-opus-5-6'));
-  assert.ok(!nonPresetSession.includes('claude:claude-sonnet-5-6'));
-  assert.ok(!nonPresetSession.includes('pi-claude-api:claude-sonnet-5-6'));
-  assert.ok(nonPresetSession.includes('pi-opengateway:deepseek/deepseek-v4.1-flash-santa'));
-  assert.ok(nonPresetSession.includes('pi-opengateway:deepseek/deepseek-v4.1-flash-eco'));
+  assert.deepEqual(nonPresetSession, ['antigravity:gemini-4-carbon', 'antigravity:gemini-4-neon']);
+  assert.ok(rec.entrances.sessionSwitch.eligibleIds.includes('antigravity:claude-opus-5-5'));
   assert.equal(rec.entrances.chatRegular.eligibleCount, 12);
   assert.equal(rec.entrances.chatUncensored.eligibleCount, 3);
   assert.equal(rec.entrances.staffBulkChat.eligibleCount, 12);
@@ -82,7 +77,7 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.deepEqual(supersededIds, []);
 
   // 2026-12-21 owner directives: paid OpenAI API (gpt-6.3-astra-api-high) is excluded;
-  // Helium is Work Parent-only (workChild='forbidden'); Astra is Design/Review/Adviser only;
+  // Helium remains available in Chat; Astra is Design/Review/Adviser only;
   // Muse Glimmer 1.5 30B Standard & CHiPS-Abliterated are active in Session & Chat.
   assert.ok(!opts.catalog.entries.some((e) => e.provider === 'pi-openai-api'));
   const astraSub = opts.catalog.entries.find((e) => e.id === 'pi:gpt-6.3-astra');
@@ -110,14 +105,14 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(claudeApiSonnet, undefined, 'Pi Sonnet 5.6 API removed');
   assert.equal(claudeSubSonnet, undefined, 'Pi Sonnet 5.6 subscription removed');
   assert.ok(devinCloud && devinCloud.label.endsWith('(Devin)') && devinCloud.manual === true && devinCloud.metered === true);
-  assert.equal(devinCloud.restrictions.workParent, 'manual_owner_nonconfidential');
+  assert.equal(devinCloud.restrictions.workParent, 'forbidden');
   assert.equal(devinCloud.restrictions.workChild, 'forbidden');
   assert.ok(glimmerChips && glimmerChips.uncensored === true && glimmerChips.chatProvider === 'laa-monet-uncensored');
   for (const id of [helium.id, heliumApi.id, glimmerStd.id]) {
-    assert.ok(rec.entrances.sessionNew.eligibleIds.includes(id), id);
+    assert.ok(!rec.entrances.sessionNew.eligibleIds.includes(id), id);
     assert.ok(rec.entrances.chatRegular.eligibleIds.includes(id), id);
   }
-  assert.ok(rec.entrances.sessionNew.eligibleIds.includes(glimmerChips.id), glimmerChips.id);
+  assert.ok(!rec.entrances.sessionNew.eligibleIds.includes(glimmerChips.id), glimmerChips.id);
   assert.ok(rec.entrances.chatUncensored.eligibleIds.includes(glimmerChips.id), glimmerChips.id);
 
   // Refuseless DS1214 Abliterated is marked metered in catalog and isolated in Chat to laa-monet-uncensored.
@@ -127,7 +122,7 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   assert.equal(ref.uncensored, true);
   assert.equal(ref.nonConfidential, true);
   assert.equal(ref.chatProvider, 'laa-monet-uncensored');
-  assert.equal(ref.restrictions.workParent, 'manual_owner_nonconfidential');
+  assert.equal(ref.restrictions.workParent, 'forbidden');
 
   // OpenGateway sionic-ai ZDR DS1214 Santa & Eco (2026-12-24 fup_92fc50424811) replace retired DeepInfra & Fireworks DS1214.
   for (const ogId of [
@@ -141,9 +136,9 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
     assert.equal(Boolean(og.nonConfidential), false);
     assert.equal(og.onHold, false);
     assert.equal(og.chatProvider, 'laa-pi');
-    assert.ok(rec.entrances.sessionNew.eligibleIds.includes(og.id));
+    assert.ok(rec.entrances.sessionSwitch.eligibleIds.includes(og.id));
     assert.ok(rec.entrances.chatRegular.eligibleIds.includes(og.id));
-    assert.ok(rec.entrances.sessionConfidential.eligibleIds.includes(og.id));
+    assert.ok(!rec.entrances.sessionConfidential.eligibleIds.includes(og.id));
   }
   for (const retiredId of [
     'pi-deepinfra:deepseek-ai/DeepSeek-V4.1-Flash-1214',
@@ -175,14 +170,14 @@ test('entriesForContext enforces owner/child/confidential/flow/providerSwitch/ca
   const { catalog } = opts;
 
   const ownerNew = entriesForContext(catalog, 'session_new', { owner: true, isChild: false, confidential: false });
-  assert.ok(ownerNew.distinctEligibleIds.includes('pi-refuseless:deepseek-v4.1-flash-abliterated'));
-  assert.ok(ownerNew.distinctEligibleIds.includes('pi-refuseless:deepseek-v4.1-flash-abliterated-fast'));
+  assert.deepEqual(ownerNew.eligible.flatMap(e => e.profiles).sort(), opts.profiles.map(p => p.id).sort());
+  assert.deepEqual(ownerNew.eligible.find(e => e.id === 'antigravity:gemini-4-neon').efforts, ['high', 'xhigh']);
+  assert.deepEqual(ownerNew.eligible.find(e => e.id === 'antigravity:gemini-4-carbon').efforts, ['high']);
   assert.ok(!ownerNew.distinctEligibleIds.some((id) => id.startsWith('pi-opencode-go:')));
 
-  for (const restricted of [
-    'pi-refuseless:deepseek-v4.1-flash-abliterated',
-    'pi-refuseless:deepseek-v4.1-flash-abliterated-fast',
-  ]) {
+  {
+    const restricted = 'pi-refuseless:preset:uncensored-abliterated';
+    assert.ok(ownerNew.distinctEligibleIds.includes(restricted));
     const child = entriesForContext(catalog, 'session_new', { owner: true, isChild: true });
     assert.ok(child.disabled.some((d) => d.entry.id === restricted && d.reason.includes('子Session')));
     const conf = entriesForContext(catalog, 'session_new', { owner: true, confidential: true });

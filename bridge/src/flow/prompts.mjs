@@ -8,8 +8,8 @@
 import { DESIGN_SCHEMA, detectStaffConflicts, isNearDuplicateText, isUngroundedEvidence, isVagueAcceptance } from './parse.mjs';
 import { formatKnownFailures } from './failure-index.mjs';
 import { formatMultiStageGuidance } from './verify-stages.mjs';
-import { XHIGH_REASONS } from './routing.mjs';
-import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile } from '../sessions/options.mjs';
+import { FLOW_PARENTS, XHIGH_REASONS } from './routing.mjs';
+import { claudeMaxEnabledFromFile } from '../sessions/options.mjs';
 
 const clip = (value, chars) => { const all = [...String(value ?? '')]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : all.join(''); };
 const block = (value) => String(value ?? '').trim() || '(none)';
@@ -96,38 +96,17 @@ const designExample = (profiles, roles) => JSON.stringify({
     acceptance: [{ id: 'a1', text: 'observable result (Japanese, ≤300 bytes)', check: 'one shell command that exits 0 when met (abs paths or cd /abs/dir && ...; no prose/arrows), or "LOOK: <what to inspect>" (≤600 bytes)' }] }],
   packages: [{ id: 'wp1', requirement: 0, title: '対象｜作業', profile: profiles.join(' | '), xhighReason: `only with neon-xhigh: ${XHIGH_REASONS.join(' | ')}`, repo: '/Users/laa/dev/<repo> or null', owns: ['path/**'], after: [],
     purpose: 'why this package exists', completion: 'the done condition', scope: 'inputs, what may and may not be touched',
-    verification: 'the checks the session must run before returning', prompt: 'goal, essential context, hard limits, and done checks (ordered steps only for limited seats)' }],
+    verification: 'the checks the session must run before returning', prompt: 'goal, essential context, hard limits, and done checks' }],
   risks: ['…'], ownerDecisions: [{ title: '日本語', summary: '日本語', options: ['案A', '案B'], recommended: 0, impact: '【必ず社長：本人の物理操作】…' }],
 }, null, 1);
 
-function buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }) {
-  if (claudeMaxActive && ['neon-high', 'opus-medium', 'opus-high'].includes(defaultProfile) && profiles.includes('opus-xhigh'))
-    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Use Neon for orchestration when available. Use Opus 5.6 for all design including 3D and during Google exhaustion. Medium normally, High for hard work, XHigh for Gazania-level work and important 3D. Max is manual only. DS1214 works on eligible subtasks only.`;
-  if (profiles.length === 1 && defaultProfile === 'pi-gpt-6.3-astra-high' && profiles[0] === defaultProfile)
-    return `- "profile" is one of: ${defaultProfile}. Default ${defaultProfile}. Use an Astra High parent. DS1214 is for attached public workers only. Require evidence of the actual outcome, not just file presence.`;
-  const simpleSeat = profiles.includes('hydrogen-high') ? 'hydrogen-high' : (profiles.includes('hydrogen-medium') ? 'hydrogen-medium' : defaultProfile);
-  if (profiles.includes('pi-gpt-6.3-astra-high')) {
-    const studio = profiles.includes('pi-gpt-6.3-astra-max')
-      ? ' Reserve pi-gpt-6.3-astra-max (advisers, Iris design/critique, Astrantia, 3D/video, hard architecture, trading, critical verification) and pi-gpt-6.3-astra-high (worker implementation/debugging/review) for subagents rather than parent packages.'
-      : '';
-    return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. ALL parent packages (including Astrantia/Iris, design, implementation, trading, security, and orchestration) default to Neon (${defaultProfile} for M; neon-xhigh for L/XL/Astrantia/hard architecture; routed to Pi Neon primary).${studio} Simple chores -> ${simpleSeat}. Leave delegation entirely to each parent. No Claude, other GPT models or Dots auto-routing.`;
-  }
-  const draftingSeat = defaultProfile;
-  const mythosClause = claudeMaxActive
-    ? ', mythos-high only when explicitly requested as a manual single-shot adviser on non-confidential high-stakes design/architecture (CVP boundary, no substitute)'
-    : '';
-  return `- "profile" is one of: ${profiles.join(', ')}. Default ${defaultProfile}. Parent package profiles stay strictly non-DSH and Gemini-only (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> ${defaultProfile} (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of ${XHIGH_REASONS.join(', ')} and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to ${defaultProfile}); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> ${simpleSeat}, Japanese drafting -> ${draftingSeat}${mythosClause}). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).`;
+function buildAdvisorProfileRuleLine(profiles) {
+  const elevated = profiles.includes('neon-xhigh') ? ' Use neon-xhigh for large work, hard optimization or explicit XHigh requests.' : '';
+  return `- "profile" is one of: ${profiles.join(', ')}. Default neon-high for small and standard work, including design.${elevated} Wait for Google quota recovery; never substitute another parent or API route. Leave delegation entirely to each parent.`;
 }
 
-// Owner 2026-12-09: a Gemini 4 Neon package is briefed by outcome (goal, owned scope, hard limits,
-// observable completion), not by a step list; limited seats keep explicit steps. Built from the
-// allowed profiles so a claudeMax=off prompt never names a Claude-subscription id. The Neon
-// autonomy line itself is added once by the HQ delegation layer (personal_agent_bridge.mjs).
 function buildPackagePromptStyleLine(profiles) {
-  const neon = profiles.filter((id) => /^(?:pi-api-)?neon-/.test(id));
-  if (!neon.length) return null;
-  const limited = profiles.filter((id) => /^(?:hydrogen-|pi-api-hydrogen-)/.test(id));
-  return `- Package "prompt" by seat (owner 2026-12-09): for ${neon.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's.${limited.length ? ` For ${limited.join(' / ')} keep explicit ordered steps.` : ''} Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
+  return `- Package "prompt" by seat (owner 2026-12-09): for ${profiles.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's. Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
 }
 
 // Unhobbling (2026-12-10): frontier high-effort models receive goals, reasons, hard boundaries,
@@ -135,23 +114,12 @@ function buildPackagePromptStyleLine(profiles) {
 // forced sub-agent splits. Built strictly from `profiles` so claudeMax=off never names a
 // Claude-subscription id.
 function buildUnhobblingRuleLine(profiles) {
-  const frontier = profiles.filter((id) => /^(?:(?:pi-api-)?neon-|pi-gpt-6\.3-astra-|mythos-)/.test(id));
-  if (!frontier.length) return null;
-  return `- Harness unhobbling (${frontier.join(' / ')}): avoid micro-step recipes, effort boosters (IMPORTANT/MUST/CRITICAL), scripted reasoning tags, forced sub-agent splits, or intermediate review loops; state goals, reasons, hard limits, and completion checks, letting seat effort drive rigor.`;
+  return `- Harness unhobbling (${profiles.join(' / ')}): avoid micro-step recipes, effort boosters (IMPORTANT/MUST/CRITICAL), scripted reasoning tags, forced sub-agent splits, or intermediate review loops; state goals, reasons, hard limits, and completion checks, letting seat effort drive rigor.`;
 }
 
 export function advisorTask({ flow, config }) {
   const { request, size, risk } = flow;
-  const rawProfiles = config.implementation.allowedProfiles;
-  const claudeMaxFlag = typeof config?.claudeMax === 'boolean' ? config.claudeMax : claudeMaxEnabledFromFile();
-  const profiles = claudeMaxFlag ? rawProfiles : rawProfiles.filter((id) => !isClaudeSubscriptionProfile(id));
-  const claudeMaxActive = claudeMaxFlag && (
-    profiles.some((id) => isClaudeSubscriptionProfile(id))
-    || (config.advisorProfiles ?? []).some((entry) => isClaudeSubscriptionProfile(entry?.profile))
-  );
-  const defaultProfile = claudeMaxFlag || !isClaudeSubscriptionProfile(config.implementation.defaultProfile)
-    ? config.implementation.defaultProfile
-    : (profiles.includes('neon-high') ? 'neon-high' : profiles[0]);
+  const profiles = FLOW_PARENTS.filter(id => id === 'neon-high' || config.implementation.allowedProfiles.includes(id));
   const withOwnerText = Boolean(request.ownerText && request.ownerText !== request.details);
   const build = (parts) => [
     'You are the design adviser for one owner requirement. Produce the design that implementation sessions will be dispatched from. Read what you need (repositories, project rules, existing code) before deciding; do not implement, do not dispatch, do not edit files.',
@@ -168,7 +136,7 @@ export function advisorTask({ flow, config }) {
     'RULES',
     `- Split the work into 1–8 packages that can each be given to one implementation session. Each package names the files it owns; two packages never own the same file. Use "after" for real dependencies only.`,
     `- Staff opinion gate: when staff contributions are present, drop duplicates, vague criteria, or scope creep, and emit one distinct "staffSynthesis" entry per returned role (decision: adopted | modified | rejected, concrete trade-off rationale — no hollow "採用"/"OK"). Resolve stop/disagree conflicts explicitly (never mark both opposing sides adopted) and reject or narrow UNVERIFIED/ungrounded claims.`,
-    buildAdvisorProfileRuleLine({ profiles, defaultProfile, claudeMaxActive }),
+    buildAdvisorProfileRuleLine(profiles),
     buildPackagePromptStyleLine(profiles),
     buildUnhobblingRuleLine(profiles),
     '- Every requirement carries 1–12 acceptance items (≤600 bytes each for "check"): an observable result (Japanese) plus "check", which must be EITHER one read-only, deterministic shell command that exits 0 from /Users/laa exactly when the item holds (absolute paths or `cd /abs/dir && ...`; no prose, no expected-output notes, no arrows; assert with `test`, `grep -q`, `!`; runs unattended via `/bin/sh` with a minimal env, no secrets, no SSH agent; use `~/.local/state/laa-app-gate/<app>/<sha>.json` not mutating `laa-app-gate post`, `colab sessions` without `--json`, `/opt/homebrew/bin/python3` for `hq/harness`, `/Users/laa/hq/harness/hermes-python` for `hermes-pi-provider`, `env -u LAA_BRIDGE_STATE_DIR` for Bridge tests, process-scoped `lsof` e.g. `python|hermes` on `:9120`, and staged evidence instead of volatile live disk checks) OR a sentence starting with `LOOK:` describing what a person must inspect (or left empty / null).',
@@ -268,7 +236,7 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     claudeMaxActive
       ? '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.'
       : '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (standing Antigravity / allowed pool seats only; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.',
-    claudeMaxActive && typeof pkg.profile === 'string' && pkg.profile.startsWith('mythos-') ? '- CVP boundary (manual advisory seat): content is retained and monitored (no secrets, personal/private data or out-of-scope Brain); quota closed = stop and report without switching model; pixels come from Studio/Astrantia routes and the real export is inspected.' : null,
+    '- Keep the assigned Neon parent. If Google quota runs out, wait for recovery without switching seats or using an API override.',
     '',
     'RETURN FORMAT — end your last message with the Work PROTOCOL Handoff Slip (RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY, plus optional ARTIFACTS / FRICTION). RESULT is your claim; Monet/Reviewer verifies CHANGED and VERIFIED against the real thing.',
   ].filter((line) => line !== null).join('\n');
@@ -393,7 +361,7 @@ export function synthesizeDesign({ flow, config }) {
   return {
     schema: DESIGN_SCHEMA, summary: clip(request.title, 600),
     requirements: [{ title: request.title, details: request.details ?? null, acceptance }],
-    packages: [{ id: 'wp1', requirement: 0, title: clip(request.title, 60), profile: config.implementation.defaultProfile, requestedProfile: null,
+    packages: [{ id: 'wp1', requirement: 0, title: clip(request.title, 60), profile: 'neon-high', requestedProfile: null,
       repo: request.repo ?? null, owns: [], after: [],
       purpose: clip(request.title, 600), completion: 'Every acceptance item listed in the brief is met and checked.',
       scope: 'Only what the requirement names. Stop and report in NEEDS_OWNER if it needs money, a contract, deletion, publishing or the owner\'s own operation.',

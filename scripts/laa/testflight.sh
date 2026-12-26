@@ -46,11 +46,22 @@ fi
 jobs="${LAA_XCODE_JOBS:-$default_jobs}"
 case "$jobs" in [1-9]) ;; *) printf 'error: LAA_XCODE_JOBS must be 1-9\n' >&2; exit 2;; esac
 clean_dd="${LAA_RELEASE_CLEAN:-0}"
-for arg in "$@"; do
-  case "$arg" in
+from_archive="${LAA_TF_FROM_ARCHIVE:-}"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --clean) clean_dd=1 ;;
-    *) echo "usage: $0 [--clean]" >&2; exit 2 ;;
+    --from-archive)
+      [ "$#" -ge 2 ] && [ -n "$2" ] || { echo "usage: $0 [--clean] [--from-archive <path>]" >&2; exit 2; }
+      from_archive="$2"
+      shift
+      ;;
+    --from-archive=*)
+      from_archive="${1#--from-archive=}"
+      [ -n "$from_archive" ] || { echo "usage: $0 [--clean] [--from-archive <path>]" >&2; exit 2; }
+      ;;
+    *) echo "usage: $0 [--clean] [--from-archive <path>]" >&2; exit 2 ;;
   esac
+  shift
 done
 # Serialize this app's upload, but release both locks while Apple processes it.
 # The next build number is chosen only after the preceding upload has finished.
@@ -58,12 +69,126 @@ if [ "${LAA_TF_BUILD_PHASE:-}" != 1 ]; then
   lock_dir="${LAA_RELEASE_LOCK_DIR:-$HOME/.local/state/laa-release-locks}"
   mkdir -p "$lock_dir"
   result_file="$(mktemp "$lock_dir/laa-ios-result.XXXXXX")"
-  trap 'rm -f "$result_file"' EXIT
+  mb_stage=""
+  tf_outer_cleanup() {
+    rm -f "$result_file"
+    [ -z "$mb_stage" ] || rm -rf "$mb_stage"
+  }
+  trap tf_outer_cleanup EXIT
+  mb_helper="/Users/laa/hq/harness/macbook_archive_helper.py"
+  mb_bin="${LAA_MACBOOK_BUILD:-laa-macbook-build}"
+  mb_compiled=0
+  if [ -z "$from_archive" ] && [ -f "$mb_helper" ] && command -v "$mb_bin" >/dev/null 2>&1 \
+      && /usr/bin/python3 "$mb_helper" should-use-macbook >/dev/null 2>&1; then
+    echo "Xcode Cloud capped / MacBook AC-ready: compiling unsigned iOS archive on MacBook (zero secrets), signing & uploading on Mac mini..."
+    app_id_pre="${LAA_APP_ID:-6828276003}"
+    team_pre="${LAA_TEAM_ID:-PAW258GB42}"
+    last_number_file_pre="$lock_dir/laa-ios-last-number"
+    local_prev_pre=""
+    if [ -f "$last_number_file_pre" ]; then
+      local_prev_pre="$(tr -d '[:space:]' < "$last_number_file_pre")"
+    fi
+    res_pre=(resolve-build-number "$app_id_pre")
+    if [ -n "${CURRENT_PROJECT_VERSION:-}" ]; then
+      res_pre+=(--explicit "$CURRENT_PROJECT_VERSION")
+    else
+      res_pre+=(--candidate "${LAA_TF_CANDIDATE_NUMBER:-$(date -u +%y%m%d%H%M)}")
+    fi
+    [ -z "$local_prev_pre" ] || res_pre+=(--local-last "$local_prev_pre")
+    pre_build_number="$(node "$repo/scripts/laa/asc.mjs" "${res_pre[@]}")"
+    if [ -d "/Volumes/LAA-Build" ] && /sbin/mount 2>/dev/null | /usr/bin/grep -F " on /Volumes/LAA-Build " >/dev/null; then
+      mb_stage="$(mktemp -d /Volumes/LAA-Build/laa-ios-mb.XXXXXX)"
+    else
+      mb_stage="$(/usr/bin/python3 "$storage" create laa-ios-mb)"
+    fi
+    mb_pkg_args=()
+    if [ -d "/Volumes/LAA-Build/Caches/hortensia-packages" ]; then
+      mb_pkg_args=(--packages "/Volumes/LAA-Build/Caches/hortensia-packages")
+    fi
+    mb_extra_args=""
+    [ -n "${MARKETING_VERSION:-}" ] && mb_extra_args+=" MARKETING_VERSION=$(printf '%q' "$MARKETING_VERSION")"
+    [ -n "${CONDUIT_DISPLAY_NAME:-}" ] && mb_extra_args+=" CONDUIT_DISPLAY_NAME=$(printf '%q' "$CONDUIT_DISPLAY_NAME")"
+    mb_fresh_args=()
+    [ "${clean_dd:-0}" = 1 ] && mb_fresh_args=(--fresh-dd)
+    mb_cmd="$(cat <<EOF
+set -euo pipefail
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false GIT_CONFIG_GLOBAL=/dev/null
+spec="\$LAA_MB_SRC/project-laa-mb-${pre_build_number}.yml"
+proj="\$LAA_MB_SRC/Conduit-laa-ios.xcodeproj"
+pkg_dir=""
+cleanup_mb() { rm -rf "\$spec" "\$proj" "\$pkg_dir"; }
+trap cleanup_mb EXIT
+cat > "\$spec" <<'YAML'
+name: Conduit-laa-ios
+include:
+  - path: project-laa.yml
+YAML
+webrtc_xcf="\$LAA_MB_PACKAGES/artifacts/webrtc/WebRTC/WebRTC.xcframework"
+if [ -f "\$webrtc_xcf/Info.plist" ]; then
+  pkg_dir="\$LAA_MB_OUT/WebRTC-local"
+  rm -rf "\$pkg_dir" && mkdir -p "\$pkg_dir"
+  ln -s "\$webrtc_xcf" "\$pkg_dir/WebRTC.xcframework"
+  cat > "\$pkg_dir/Package.swift" <<'SWIFT'
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "WebRTC", platforms: [.iOS(.v17)], products: [.library(name: "WebRTC", targets: ["WebRTC"])], targets: [.binaryTarget(name: "WebRTC", path: "WebRTC.xcframework")])
+SWIFT
+  pkg_json="\$(/usr/bin/python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "\$pkg_dir")"
+  printf 'packages:\n  WebRTC:REPLACE:\n    path: %s\n' "\$pkg_json" >> "\$spec"
+fi
+rm -rf "\$proj"
+xcodegen generate --spec "\$spec" --project "\$LAA_MB_SRC" >/dev/null
+xcodebuild archive -hideShellScriptEnvironment \
+  -project "\$proj" \
+  -scheme Conduit \
+  -configuration Release \
+  -destination 'generic/platform=iOS' \
+  -archivePath "\$LAA_MB_OUT/LAA.xcarchive" \
+  -derivedDataPath "\$LAA_MB_DD" \
+  -clonedSourcePackagesDirPath "\$LAA_MB_PACKAGES" \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY="" \
+  DEVELOPMENT_TEAM="${team_pre}" \
+  CURRENT_PROJECT_VERSION="${pre_build_number}"${mb_extra_args} \
+  > "\$LAA_MB_OUT/archive.log" 2>&1
+rm -rf "\$pkg_dir"
+EOF
+)"
+    mb_rc=0
+    env -u ASC_KEY -u ASC_KEY_ID -u ASC_ISSUER_ID -u LAA_BRIDGE_URL -u LAA_RELAY_PUBLIC_URL \
+        -u LAA_DEVID_P12_B64 -u LAA_DEVID_P12_PASSWORD \
+      "$mb_bin" dispatch --macbook --no-fallback-mini --mb-wait "${LAA_MB_WAIT:-600}" \
+        --src "$repo" --name "hortensia-tf-${pre_build_number}" \
+        --cache-key hermes-conduit --scheme release-ios \
+        --out "$mb_stage/out" \
+        ${mb_pkg_args[@]+"${mb_pkg_args[@]}"} \
+        ${mb_fresh_args[@]+"${mb_fresh_args[@]}"} \
+        --exclude node_modules --exclude /build \
+        --cmd "$mb_cmd" || mb_rc=$?
+    if [ "$mb_rc" -eq 0 ] && [ -d "$mb_stage/out/LAA.xcarchive" ]; then
+      from_archive="$mb_stage/out/LAA.xcarchive"
+      export CURRENT_PROJECT_VERSION="$pre_build_number"
+      mb_compiled=1
+      echo "MacBook unsigned archive ready: $from_archive (build $pre_build_number)"
+    elif [ "$mb_rc" -eq 75 ] && [ "${LAA_MACBOOK_COMPILE:-auto}" != "1" ]; then
+      echo "warning: MacBook unavailable (exit 75); falling back to Mac mini archive" >&2
+    else
+      if [ -f "$mb_stage/out/archive.log" ]; then
+        grep -E "error:|BUILD FAILED" "$mb_stage/out/archive.log" | head -n 40 >&2 || true
+      fi
+      echo "error: MacBook archive failed (exit $mb_rc); see $mb_stage/out/archive.log" >&2
+      exit 1
+    fi
+  fi
   # Release archives + exports need ~4 GiB headroom above the 84 GiB safety line.
   LAA_BUILD_PRIORITY=release LAA_BUILD_LABEL=hortensia-testflight LAA_BUILD_MIN_START_GIB="${LAA_BUILD_MIN_START_GIB:-88}" \
     /usr/bin/python3 /Users/laa/hq/harness/lock_run.py "$lock_dir/laa-ios.lock" 5400 \
     /bin/bash "$slot" /usr/bin/python3 "$storage" guard \
-    /usr/bin/env LAA_TF_BUILD_PHASE=1 LAA_TF_RESULT_FILE="$result_file" LAA_RELEASE_CLEAN="$clean_dd" /bin/bash "$repo/scripts/laa/testflight.sh" "$@"
+    /usr/bin/env LAA_TF_BUILD_PHASE=1 LAA_TF_RESULT_FILE="$result_file" LAA_RELEASE_CLEAN="$clean_dd" \
+      LAA_TF_FROM_ARCHIVE="$from_archive" LAA_TF_MACBOOK_COMPILED="$mb_compiled" \
+      LAA_MACBOOK_COMPILE="${mb_compiled}" \
+      /bin/bash "$repo/scripts/laa/testflight.sh" "$@"
   build_number="$(cat "$result_file")"
   case "$build_number" in ''|*[!0-9]*) echo 'error: build number was not returned' >&2; exit 1;; esac
   if [ "${LAA_EXPORT_DESTINATION:-upload}" = upload ]; then
@@ -226,39 +351,65 @@ else
   echo "Signing with the App Store Connect API key (no Apple ID in Xcode)"
 fi
 
-# 3. The project. Generated, never committed (build/ is ignored).
-#
-# LAA_WEBRTC_XCFRAMEWORK is the way past a SwiftPM binary-artifact download
-# that never finishes (2026-10-29: on this Mac every archive stalled at
-# "Checking out 153.0.0 of package 'WebRTC'" and no bytes arrived, while the
-# same release zip downloaded in seconds with curl). Point it at an extracted
-# WebRTC.xcframework from the release the manifest pins — release 153.0.0,
-# sha256 3e3a8946f27510133e3feed04d05fa23505bbe366e977620503bfc7986c2b78f —
-# and the project links that copy instead. Unset, SwiftPM resolves the
-# package as usual, which is what CI does.
-# Auto-use cached WebRTC XCFramework on /Volumes/LAA-Build when present (B7).
-if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ] && [ "${LAA_WEBRTC_AUTO_CACHE:-1}" != 0 ]; then
-  _default_webrtc="/Volumes/LAA-Build/Caches/hortensia-packages/artifacts/webrtc/WebRTC/WebRTC.xcframework"
-  if [ -f "$_default_webrtc/Info.plist" ]; then
-    LAA_WEBRTC_XCFRAMEWORK="$_default_webrtc"
+rm -rf "$archive" "$work/export"
+archive_started=1
+auth=(-allowProvisioningUpdates)
+if [ "$with_account" = no ]; then
+  auth+=(
+    -authenticationKeyPath "$key_path"
+    -authenticationKeyID "$ASC_KEY_ID"
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+  )
+fi
+if [ -n "$from_archive" ]; then
+  [ -d "$from_archive" ] || fail "prebuilt archive not found: $from_archive"
+  echo "Staging prebuilt archive on Mac mini: $from_archive"
+  if [ "${LAA_TF_MACBOOK_COMPILED:-0}" = 1 ]; then
+    mv "$from_archive" "$archive" || ditto "$from_archive" "$archive"
+  else
+    ditto "$from_archive" "$archive"
   fi
-fi
+  if [ -f /Users/laa/hq/harness/macbook_archive_helper.py ]; then
+    echo "Injecting private endpoints & pre-signing archive on Mac mini..."
+    /usr/bin/python3 /Users/laa/hq/harness/macbook_archive_helper.py prepare-archive \
+      --archive "$archive" --platform ios --repo "$repo" --team "$team" --inject-endpoints \
+      || fail "Mac mini archive endpoint injection / pre-signing failed"
+  fi
+  archive_complete=1
+else
+  # 3. The project. Generated, never committed (build/ is ignored).
+  #
+  # LAA_WEBRTC_XCFRAMEWORK is the way past a SwiftPM binary-artifact download
+  # that never finishes (2026-10-29: on this Mac every archive stalled at
+  # "Checking out 153.0.0 of package 'WebRTC'" and no bytes arrived, while the
+  # same release zip downloaded in seconds with curl). Point it at an extracted
+  # WebRTC.xcframework from the release the manifest pins — release 153.0.0,
+  # sha256 3e3a8946f27510133e3feed04d05fa23505bbe366e977620503bfc7986c2b78f —
+  # and the project links that copy instead. Unset, SwiftPM resolves the
+  # package as usual, which is what CI does.
+  # Auto-use cached WebRTC XCFramework on /Volumes/LAA-Build when present (B7).
+  if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ] && [ "${LAA_WEBRTC_AUTO_CACHE:-1}" != 0 ]; then
+    _default_webrtc="/Volumes/LAA-Build/Caches/hortensia-packages/artifacts/webrtc/WebRTC/WebRTC.xcframework"
+    if [ -f "$_default_webrtc/Info.plist" ]; then
+      LAA_WEBRTC_XCFRAMEWORK="$_default_webrtc"
+    fi
+  fi
 
-# Persistent release DerivedData (B7) — wipe only on --clean / LAA_RELEASE_CLEAN=1.
-derived_data="${LAA_RELEASE_DERIVED_DATA:-$HOME/Library/Caches/laa-build/release-dd/hortensia-ios}"
-if [ "${clean_dd:-0}" = 1 ]; then
-  rm -rf "$derived_data"
-fi
-mkdir -p "$derived_data"
+  # Persistent release DerivedData (B7) — wipe only on --clean / LAA_RELEASE_CLEAN=1.
+  derived_data="${LAA_RELEASE_DERIVED_DATA:-$HOME/Library/Caches/laa-build/release-dd/hortensia-ios}"
+  if [ "${clean_dd:-0}" = 1 ]; then
+    rm -rf "$derived_data"
+  fi
+  mkdir -p "$derived_data"
 
-if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
-  [ -d "$LAA_WEBRTC_XCFRAMEWORK" ] || fail "LAA_WEBRTC_XCFRAMEWORK is not a directory: $LAA_WEBRTC_XCFRAMEWORK"
-  [ -f "$LAA_WEBRTC_XCFRAMEWORK/Info.plist" ] || fail "$LAA_WEBRTC_XCFRAMEWORK is not an xcframework"
-  package="$work/WebRTC-local"
-  rm -rf "$package"
-  mkdir -p "$package"
-  ln -s "$(cd "$LAA_WEBRTC_XCFRAMEWORK" && pwd)" "$package/WebRTC.xcframework"
-  cat > "$package/Package.swift" <<'SWIFT'
+  if [ -n "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
+    [ -d "$LAA_WEBRTC_XCFRAMEWORK" ] || fail "LAA_WEBRTC_XCFRAMEWORK is not a directory: $LAA_WEBRTC_XCFRAMEWORK"
+    [ -f "$LAA_WEBRTC_XCFRAMEWORK/Info.plist" ] || fail "$LAA_WEBRTC_XCFRAMEWORK is not an xcframework"
+    package="$work/WebRTC-local"
+    rm -rf "$package"
+    mkdir -p "$package"
+    ln -s "$(cd "$LAA_WEBRTC_XCFRAMEWORK" && pwd)" "$package/WebRTC.xcframework"
+    cat > "$package/Package.swift" <<'SWIFT'
 // swift-tools-version:5.9
 // The WebRTC release project.yml pins, as a package without a download.
 import PackageDescription
@@ -270,95 +421,78 @@ let package = Package(
     targets: [.binaryTarget(name: "WebRTC", path: "WebRTC.xcframework")]
 )
 SWIFT
-  echo "WebRTC: linking $LAA_WEBRTC_XCFRAMEWORK instead of SwiftPM's download"
-fi
-spec_candidate="$repo/project-laa-local-$build_number-$$.yml"
-[ ! -e "$spec_candidate" ] && [ ! -L "$spec_candidate" ] || fail "temporary project spec already exists"
-local_spec="$spec_candidate"
-cat > "$local_spec" <<YAML
+    echo "WebRTC: linking $LAA_WEBRTC_XCFRAMEWORK instead of SwiftPM's download"
+  fi
+  spec_candidate="$repo/project-laa-local-$build_number-$$.yml"
+  [ ! -e "$spec_candidate" ] && [ ! -L "$spec_candidate" ] || fail "temporary project spec already exists"
+  local_spec="$spec_candidate"
+  cat > "$local_spec" <<YAML
 # Generated by scripts/laa/testflight.sh: isolated project from project-laa.yml.
 name: $release_proj_name
 include:
   - path: project-laa.yml
 YAML
-if [ -n "$package" ]; then
-  package_yaml="$(/usr/bin/python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$package")"
-  cat >> "$local_spec" <<YAML
+  if [ -n "$package" ]; then
+    package_yaml="$(/usr/bin/python3 -c 'import json, sys; print(json.dumps(sys.argv[1]))' "$package")"
+    cat >> "$local_spec" <<YAML
 packages:
   WebRTC:REPLACE:
     path: $package_yaml
 YAML
-fi
-release_proj="$repo/$release_proj_name.xcodeproj"
-rm -rf "$release_proj"
-echo "Generating $(basename "$release_proj") from $(basename "$local_spec") (build $build_number)..."
-# The overlay must sit at the repository root: xcodegen resolves the `type:
-# folder` resource (docs/laa/assets/staff) against the top-level
-# spec's directory, so a spec under build/ shifts their paths and the archive
-# fails. Always emit an isolated xcodeproj (Conduit-laa-ios.xcodeproj) so
-# shared Conduit.xcodeproj is never overwritten or left pointing at a deleted
-# WebRTC-local package. Removed immediately after — and by the trap on exit.
-xcodegen generate --spec "$local_spec" --project "$repo" >/dev/null
-rm -f "$local_spec"
-local_spec=""
+  fi
+  release_proj="$repo/$release_proj_name.xcodeproj"
+  rm -rf "$release_proj"
+  echo "Generating $(basename "$release_proj") from $(basename "$local_spec") (build $build_number)..."
+  xcodegen generate --spec "$local_spec" --project "$repo" >/dev/null
+  rm -f "$local_spec"
+  local_spec=""
 
-# Resolve SwiftPM's package once, through the system git and the credential-free
-# environment above: a private-repository prompt fails here, in the open, and
-# the archive that follows finds the packages already checked out.
-if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
-  echo "Resolving Swift packages (no credentials consulted)..."
-  if ! env -u ASC_KEY xcodebuild -resolvePackageDependencies -jobs "$jobs" \
+  if [ -z "${LAA_WEBRTC_XCFRAMEWORK:-}" ]; then
+    echo "Resolving Swift packages (no credentials consulted)..."
+    if ! env -u ASC_KEY xcodebuild -resolvePackageDependencies -jobs "$jobs" \
+        -project "$release_proj" \
+        -scheme Conduit \
+        -scmProvider system \
+        -derivedDataPath "$derived_data" > "$work/resolve.log" 2>&1; then
+      grep -E "error:|could not|failed" "$work/resolve.log" | head -n 10 || true
+      fail "Swift package resolution failed; see $work/resolve.log (nothing prompted for a password)"
+    fi
+  fi
+
+  extra=()
+  [ -n "${MARKETING_VERSION:-}" ] && extra+=(MARKETING_VERSION="$MARKETING_VERSION")
+  [ -n "${CONDUIT_DISPLAY_NAME:-}" ] && extra+=(CONDUIT_DISPLAY_NAME="$CONDUIT_DISPLAY_NAME")
+
+  # 4. The archive. Automatic signing registers the LAA App IDs' capabilities
+  #    and makes the profiles the archive needs.
+  echo "Archiving Release for generic iOS..."
+  log="$work/archive.log"
+  if ! env -u ASC_KEY xcodebuild archive -jobs "$jobs" -hideShellScriptEnvironment \
       -project "$release_proj" \
       -scheme Conduit \
-      -scmProvider system \
-      -derivedDataPath "$derived_data" > "$work/resolve.log" 2>&1; then
-    grep -E "error:|could not|failed" "$work/resolve.log" | head -n 10 || true
-    fail "Swift package resolution failed; see $work/resolve.log (nothing prompted for a password)"
+      -configuration Release \
+      -destination 'generic/platform=iOS' \
+      -archivePath "$archive" \
+      -derivedDataPath "$derived_data" \
+      "${auth[@]}" \
+      DEVELOPMENT_TEAM="$team" \
+      CURRENT_PROJECT_VERSION="$build_number" \
+      ${extra[@]+"${extra[@]}"} \
+      2>&1 | redact_signing_names > "$log"; then
+    grep -E "error:|BUILD FAILED|code signing|Provisioning" "$log" | head -n 40 || true
+    fail "the archive failed; the whole log is $log"
   fi
+  [ -d "$archive" ] || fail "xcodebuild reported success but left no $archive"
+  archive_complete=1
 fi
-
-rm -rf "$archive" "$work/export"
-archive_started=1
-auth=(-allowProvisioningUpdates)
-if [ "$with_account" = no ]; then
-  auth+=(
-    -authenticationKeyPath "$key_path"
-    -authenticationKeyID "$ASC_KEY_ID"
-    -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-  )
-fi
-# Passed only when set, so project.yml's values stand otherwise. macOS's bash
-# 3.2 needs the +"${...}" guard to expand an empty array under `set -u`.
-extra=()
-[ -n "${MARKETING_VERSION:-}" ] && extra+=(MARKETING_VERSION="$MARKETING_VERSION")
-[ -n "${CONDUIT_DISPLAY_NAME:-}" ] && extra+=(CONDUIT_DISPLAY_NAME="$CONDUIT_DISPLAY_NAME")
-
-# 4. The archive. Automatic signing registers the LAA App IDs' capabilities
-#    and makes the profiles the archive needs.
-echo "Archiving Release for generic iOS..."
-log="$work/archive.log"
-if ! env -u ASC_KEY xcodebuild archive -jobs "$jobs" -hideShellScriptEnvironment \
-    -project "$release_proj" \
-    -scheme Conduit \
-    -configuration Release \
-    -destination 'generic/platform=iOS' \
-    -archivePath "$archive" \
-    -derivedDataPath "$derived_data" \
-    "${auth[@]}" \
-    DEVELOPMENT_TEAM="$team" \
-    CURRENT_PROJECT_VERSION="$build_number" \
-    ${extra[@]+"${extra[@]}"} \
-    2>&1 | redact_signing_names > "$log"; then
-  grep -E "error:|BUILD FAILED|code signing|Provisioning" "$log" | head -n 40 || true
-  fail "the archive failed; the whole log is $log"
-fi
-[ -d "$archive" ] || fail "xcodebuild reported success but left no $archive"
-archive_complete=1
 if [ -f /Users/laa/hq/harness/app_gate.py ] && commit_sha="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"; then
   dirty_flag=()
   [ -z "$(git -C "$repo" status --porcelain 2>/dev/null)" ] || dirty_flag=(--dirty)
+  receipt_source="local"
+  [ "${LAA_TF_MACBOOK_COMPILED:-0}" = 1 ] && receipt_source="macbook+mini"
   /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
     --commit "$commit_sha" --platform ios --scheme Conduit --archive "$archive" \
+    --source "$receipt_source" \
     ${dirty_flag[@]+"${dirty_flag[@]}"} >/dev/null 2>&1 || true
 fi
 echo "Archived: $archive"

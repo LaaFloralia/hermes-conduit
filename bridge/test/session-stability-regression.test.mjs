@@ -247,7 +247,7 @@ test('410 event_history_gap and cursor_expired carry recovery details for single
   const adapter = {
     create: async ({ requestId }) => ({
       sessionId: 'ag-gap-1',
-      requested: { profile: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+      requested: { profile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
       phase: 'created',
       reused: false,
       requestId,
@@ -258,8 +258,8 @@ test('410 event_history_gap and cursor_expired carry recovery details for single
       pending: [],
       result: null,
       modelCheck: {
-        requested: { profile: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
-        observed: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+        requested: { profile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+        observed: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
         runtimeVerified: true,
       },
     }),
@@ -277,7 +277,7 @@ test('410 event_history_gap and cursor_expired carry recovery details for single
     workspace: { roots: [root], gitRun: async () => '' },
     sessions: {
       adapter,
-      options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' }] }),
+      options: () => ({ profiles: [{ id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }] }),
       quotaGate: async () => ({ decision: 'allow' }),
       eventRetentionMs: 1_000,
       observationTtlMs: 0,
@@ -291,7 +291,7 @@ test('410 event_history_gap and cursor_expired carry recovery details for single
     method: 'POST',
     token,
     key: 'k-gap-1',
-    body: { requestId: 'req-gap-1', prompt: 'hello', profile: 'opus-medium', workspaceId },
+    body: { requestId: 'req-gap-1', prompt: 'hello', profile: 'neon-high', workspaceId },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const id = created.body.data.id;

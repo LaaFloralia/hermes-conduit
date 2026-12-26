@@ -9,7 +9,6 @@ import { join } from 'node:path';
 import { createDecisionStore } from '../src/decisions/store.mjs';
 import { createDecisionService } from '../src/decisions/service.mjs';
 import { createRunners, runHermesOneshot } from '../src/flow/runners.mjs';
-import { geminiApiOverrideActive } from '../src/sessions/gemini-api-override.mjs';
 import { createMonetFlow } from '../src/flow/wire.mjs';
 import { createProjectStore } from '../src/routes/projects.mjs';
 import { projectRequirements } from '../src/routes/project-requirements.mjs';
@@ -94,7 +93,7 @@ test('staff one-shot, session start with the brief, reply read-back, rework mess
   const creates = adapter.calls.filter((call) => call.op === 'create');
   assert.equal(creates.length, 1);
   // A small flow skips the adviser and is light by definition: the seat gate starts it on Hydrogen High (Opus retired).
-  assert.equal(creates[0].profile, geminiApiOverrideActive() ? 'pi-api-neon-high' : 'hydrogen-high');
+  assert.equal(creates[0].profile, 'neon-high');
   const pkg = current.packages[0];
   const row = sessionStore.get(pkg.sessionId);
   assert.equal(row.projectId, P);
@@ -175,7 +174,7 @@ test('the staff one-shot runs hermes with the profile and the prompt, bounds the
   assert.equal((await runHermesOneshot({ bin: '/nonexistent/hermes', profile: 'laa-cto', prompt: 'P', timeoutMs: 100 })).reason, 'hermes_missing');
 });
 
-test('internal flow: true allows unlisted subscription profile neon-medium via retainedProfile while HTTP flow in body is rejected', async (t) => {
+test('internal flow can resolve unlisted neon-high but not neon-medium or manual profiles; HTTP cannot assert flow', async (t) => {
   const prevOverride = process.env.LAA_GEMINI_API_OVERRIDE;
   process.env.LAA_GEMINI_API_OVERRIDE = '0';
   t.after(() => {
@@ -194,6 +193,7 @@ test('internal flow: true allows unlisted subscription profile neon-medium via r
     },
     profiles: {
       'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high' },
       'neon-medium': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'medium' },
       'neon-manual': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'xhigh', manual: true },
     },
@@ -222,7 +222,7 @@ test('internal flow: true allows unlisted subscription profile neon-medium via r
   assert.equal(ext.status, 400);
   assert.equal(ext.body.error.code, 'model_choice_invalid');
 
-  // Internal flow: true path (and createMonetFlow wiring) resolves neon-medium through retainedProfile,
+  // Internal flow: true path (and createMonetFlow wiring) resolves neon-high through retainedProfile,
   // while manual/unknown remain rejected, and flow runner send uses delivery: 'now'.
   const sessions = createSessionService({
     sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
@@ -235,10 +235,12 @@ test('internal flow: true allows unlisted subscription profile neon-medium via r
   const created = await sessions.createSession({
     deviceId: 'requirement-flow',
     flow: true,
-    body: { requestId: 'req-flow-neon', profile: 'neon-medium', prompt: 'flow prompt', mode: 'bypass' },
+    body: { requestId: 'req-flow-neon', profile: 'neon-high', prompt: 'flow prompt', mode: 'bypass' },
   });
   assert.equal(created.created, true);
-  assert.equal(created.session.profile, 'neon-medium');
+  assert.equal(created.session.profile, 'neon-high');
+  await assert.rejects(sessions.createSession({ deviceId: 'requirement-flow', flow: true,
+    body: { requestId: 'req-flow-medium', profile: 'neon-medium', prompt: 'x' } }), { code: 'model_choice_invalid' });
   await assert.rejects(
     sessions.createSession({ deviceId: 'requirement-flow', flow: true, body: { requestId: 'req-flow-manual', profile: 'neon-manual', prompt: 'x' } }),
     { status: 400, code: 'model_choice_invalid' },
@@ -287,7 +289,7 @@ test('internal flow: true allows unlisted subscription profile neon-medium via r
       config: {
         advisorProfiles: [{ profile: 'opus-medium', enabled: true, reason: null }],
         advisorWhen: { minSize: 'L', risk: [] },
-        implementation: { defaultProfile: 'neon-medium', allowedProfiles: ['neon-medium'] },
+        implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high'] },
         session: { mode: 'bypass' },
         staff: { max: 2, min: 1, timeoutMs: 5000, outputLimitBytes: 1024, hermesBin: null, toolsets: null, rosterFile: join(dir, 'roster.yaml') },
         maxRunningPackages: 1, maxRework: 1, tickMs: 5000, retryMs: 0,
@@ -304,7 +306,7 @@ test('internal flow: true allows unlisted subscription profile neon-medium via r
   }
   assert.equal(seenCreates.length, 1);
   assert.equal(seenCreates[0].flow, true);
-  assert.equal(seenCreates[0].body.profile, 'neon-medium');
+  assert.equal(seenCreates[0].body.profile, 'neon-high');
   const runner = createRunners({
     config: () => ({ session: { mode: 'bypass' } }),
     sessions: { sendMessage: async (input) => { seenSends.push(input); return { queued: false }; } },

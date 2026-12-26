@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { geminiApiOverrideActive, mapGeminiApiProfile } from '../src/sessions/gemini-api-override.mjs';
-import { piGoogleMandatory, sessionOptionsFrom } from '../src/sessions/options.mjs';
+import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { validateFlowConfig } from '../src/flow/config.mjs';
@@ -24,27 +24,25 @@ test('geminiApiOverrideActive and mapGeminiApiProfile map Neon/Hydrogen/3p clean
   assert.equal(mapGeminiApiProfile('deepseek-flash-high', { includeAgy3p: true }), 'deepseek-flash-high');
 });
 
-test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during temporary API override', () => {
-  const table = JSON.parse(readFileSync(join(homedir(), 'hq', 'harness', 'models.json'), 'utf8'));
+test('sessionOptionsFrom keeps Neon High despite API override or exhausted meters', () => {
+  const table = JSON.parse(readFileSync(process.env.LAA_BRIDGE_MODELS_FILE || join(homedir(), 'hq', 'harness', 'models.json'), 'utf8'));
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   const prevGoogleState = process.env.LAA_GOOGLE_STATE;
   const prevGptState = process.env.LAA_GPT_STATE;
   try {
     process.env.LAA_GEMINI_API_OVERRIDE = '1';
     // req_521cef655654: Workspace DS1214 is never the default Session parent, whatever its data class.
-    assert.equal(sessionOptionsFrom(table).defaultProfile, 'pi-api-neon-high');
+    assert.equal(sessionOptionsFrom(table).defaultProfile, 'neon-high');
     table.pools['deepinfra-credit'].privateDataByHarness['pi-deepinfra'] = false;
     const opts = sessionOptionsFrom(table);
-    assert.equal(opts.defaultProfile, 'pi-api-neon-high');
+    assert.equal(opts.defaultProfile, 'neon-high');
     process.env.LAA_GEMINI_API_OVERRIDE = '0';
     process.env.LAA_GOOGLE_STATE = 'healthy';
     process.env.LAA_GPT_STATE = 'healthy';
-    assert.equal(sessionOptionsFrom(table).defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
-    // 2026-12-24 owner rule (other_meters_exhausted): single-meter Google exhaustion does not trip Opus fallback.
+    assert.equal(sessionOptionsFrom(table).defaultProfile, 'neon-high');
     process.env.LAA_GOOGLE_STATE = 'exhausted';
     process.env.LAA_GPT_STATE = 'healthy';
-    assert.equal(sessionOptionsFrom(table).defaultProfile, piGoogleMandatory(table) ? 'pi-neon-high' : table.picker.defaultProfile);
-    // Both Google and GPT/Astra exhausted: fall back to table.picker.defaultProfile.
+    assert.equal(sessionOptionsFrom(table).defaultProfile, 'neon-high');
     process.env.LAA_GPT_STATE = 'exhausted';
     assert.equal(sessionOptionsFrom(table).defaultProfile, table.picker.defaultProfile);
   } finally {
@@ -57,7 +55,7 @@ test('sessionOptionsFrom selects pi-api-neon-high as defaultProfile during tempo
   }
 });
 
-test('validateFlowConfig maps Neon/Hydrogen/3p to Pi Gemini API during override while still blocking DeepSeek and GPT', () => {
+test('validateFlowConfig limits API overrides to advisor and verifier', () => {
   const raw = {
     advisorProfiles: [
       { profile: 'mythos-high', enabled: false, reason: 'claude hold' },
@@ -65,15 +63,14 @@ test('validateFlowConfig maps Neon/Hydrogen/3p to Pi Gemini API during override 
     ],
     advisorWhen: { minSize: 'L', risk: ['architecture'] },
     implementation: {
-      defaultProfile: 'agy-opus-high',
-      allowedProfiles: ['agy-opus-high', 'neon-high', 'hydrogen-high'],
+      defaultProfile: 'neon-high',
+      allowedProfiles: ['neon-high', 'neon-xhigh'],
     },
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'opus-medium' },
   };
   const cfg = validateFlowConfig(raw, { apiOverride: true, claudeMax: true });
   assert.equal(cfg.advisorProfiles[1].profile, 'pi-api-neon-high');
-  assert.equal(cfg.implementation.defaultProfile, 'pi-api-hydrogen-high');
-  assert.deepEqual(cfg.implementation.allowedProfiles, ['pi-api-hydrogen-high', 'pi-api-neon-high']);
+  assert.deepEqual(cfg.implementation, raw.implementation);
   assert.equal(cfg.verifier.route, 'pi-api-neon-high');
 
   assert.throws(() => validateFlowConfig({
@@ -92,6 +89,7 @@ function makeServiceFixture(t, { daemon = null, log = null } = {}) {
   const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
   const creates = [];
   const profiles = [
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true },
     { id: 'opus-medium', provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', available: true },
     { id: 'pi-api-neon-high', provider: 'pi-gemini-api', model: 'gemini-4-neon', effort: 'high', manual: true, available: true },
     { id: 'pi-api-hydrogen-high', provider: 'pi-gemini-api', model: 'gemini-4-hydrogen', effort: 'high', manual: true, available: true },
@@ -127,7 +125,7 @@ function makeServiceFixture(t, { daemon = null, log = null } = {}) {
   return { dir, sessionStore, creates, service };
 }
 
-test('service.createSession preserves explicit owner pins under the temporary API override', async (t) => {
+test('service.createSession does not promote retired pins under the temporary API override', async (t) => {
   const prev = process.env.LAA_GEMINI_API_OVERRIDE;
   process.env.LAA_GEMINI_API_OVERRIDE = '1';
   t.after(() => {
@@ -135,19 +133,17 @@ test('service.createSession preserves explicit owner pins under the temporary AP
     else process.env.LAA_GEMINI_API_OVERRIDE = prev;
   });
   const { creates, service } = makeServiceFixture(t);
-  const resOpus = await service.createSession({
+  await assert.rejects(service.createSession({
     deviceId: 'dev_1',
     owner: true,
     body: { requestId: 'req-agy-opus', profile: 'agy-opus-high', prompt: '設計を進めてください。', mode: 'bypass' },
-  });
-  const resSonnet = await service.createSession({
+  }), { code: 'model_choice_invalid' });
+  await assert.rejects(service.createSession({
     deviceId: 'dev_1',
     owner: true,
     body: { requestId: 'req-agy-sonnet', profile: 'agy-sonnet-medium', prompt: '実装を進めてください。', mode: 'bypass' },
-  });
-  assert.equal(resOpus.session.profile, 'agy-opus-high');
-  assert.equal(resSonnet.session.profile, 'agy-sonnet-medium');
-  assert.deepEqual(creates.map((c) => c.profile), ['agy-opus-high', 'agy-sonnet-medium']);
+  }), { code: 'model_choice_invalid' });
+  assert.deepEqual(creates, []);
 });
 
 test('service enforces child-only DSH (with worker profile) and blocks parent dsh and child dsh-refuseless', async (t) => {
@@ -163,7 +159,7 @@ test('service enforces child-only DSH (with worker profile) and blocks parent ds
   const parent = await service.createSession({
     deviceId: 'dev_1',
     owner: true,
-    body: { requestId: 'req-parent-opus', profile: 'opus-medium', prompt: '親セッションです。', mode: 'bypass' },
+    body: { requestId: 'req-parent-neon', profile: 'neon-high', prompt: '親セッションです。', mode: 'bypass' },
   });
   await assert.rejects(
     service.createSession({

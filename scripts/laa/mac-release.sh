@@ -461,7 +461,7 @@ cleanup() {
         fi
         printf 'signing-identity-redacted=%s\n' "$identity_redacted" >> "$work/build-info.log" || cleanup_failed=1
         [ -z "$external_run" ] || rm -rf "$external_run/DerivedData" || cleanup_failed=1
-        rm -rf "$work/WebRTC-local" "$work/remote-archive" "$work/dmg-root" "$work/export" "$work/app-certs" || cleanup_failed=1
+        rm -rf "$work/WebRTC-local" "$work/remote-archive" "$work/mb-out" "$work/dmg-root" "$work/export" "$work/app-certs" || cleanup_failed=1
         rm -f "$work/LAA.zip" "$work/profiles.json" "$work/ExportOptions.plist" "$work/notary-stderr.tmp" \
             "$work/external-run.path" "$work/.archive-complete" || cleanup_failed=1
         if [ -z "$from_archive" ]; then
@@ -572,6 +572,104 @@ if [ "$archive_only" -eq 0 ]; then
     [ -s "$key_path" ] || fail 'the API key file is empty'
 else
     unset ASC_KEY ASC_KEY_ID ASC_ISSUER_ID LAA_DEVID_P12_B64 LAA_DEVID_P12_PASSWORD
+fi
+
+# Offload heavy Release Catalyst archive compilation to AC-powered MacBook when
+# Xcode Cloud is capped (or LAA_MACBOOK_COMPILE=1), keeping Developer ID signing,
+# private endpoints, notarization, and DMG packaging strictly on Mac mini.
+mb_helper="/Users/laa/hq/harness/macbook_archive_helper.py"
+mb_bin="${LAA_MACBOOK_BUILD:-laa-macbook-build}"
+if [ "$archive_only" -eq 0 ] && [ -z "$from_archive" ] && [ -f "$mb_helper" ] \
+    && command -v "$mb_bin" >/dev/null 2>&1 \
+    && /usr/bin/python3 "$mb_helper" should-use-macbook >/dev/null 2>&1; then
+    printf 'Xcode Cloud capped / MacBook AC-ready: compiling unsigned Mac Catalyst archive (%s) on MacBook...\n' "$mac_archs"
+    mb_pkg_args=()
+    if [ -d "/Volumes/LAA-Build/Caches/hortensia-packages" ]; then
+        mb_pkg_args=(--packages "/Volumes/LAA-Build/Caches/hortensia-packages")
+    fi
+    mb_fresh_args=()
+    [ "$clean_dd" = 1 ] && mb_fresh_args=(--fresh-dd)
+    mb_cmd="$(cat <<EOF
+set -euo pipefail
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/usr/bin/false SSH_ASKPASS=/usr/bin/false GIT_CONFIG_GLOBAL=/dev/null
+spec="\$LAA_MB_SRC/project-laa-mac-mb-${build_number}.yml"
+proj="\$LAA_MB_SRC/Conduit-laa-mac.xcodeproj"
+pkg_dir=""
+cleanup_mb() { rm -rf "\$spec" "\$proj" "\$pkg_dir"; }
+trap cleanup_mb EXIT
+cat > "\$spec" <<'YAML'
+name: Conduit-laa-mac
+include:
+  - path: project-laa.yml
+YAML
+webrtc_xcf="\$LAA_MB_PACKAGES/artifacts/webrtc/WebRTC/WebRTC.xcframework"
+if [ -f "\$webrtc_xcf/Info.plist" ]; then
+  pkg_dir="\$LAA_MB_OUT/WebRTC-local"
+  rm -rf "\$pkg_dir" && mkdir -p "\$pkg_dir"
+  ln -s "\$webrtc_xcf" "\$pkg_dir/WebRTC.xcframework"
+  cat > "\$pkg_dir/Package.swift" <<'SWIFT'
+// swift-tools-version:5.9
+import PackageDescription
+let package = Package(name: "WebRTC", platforms: [.iOS(.v17)], products: [.library(name: "WebRTC", targets: ["WebRTC"])], targets: [.binaryTarget(name: "WebRTC", path: "WebRTC.xcframework")])
+SWIFT
+  pkg_json="\$(/usr/bin/python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "\$pkg_dir")"
+  printf 'packages:\n  WebRTC:REPLACE:\n    path: %s\n' "\$pkg_json" >> "\$spec"
+fi
+rm -rf "\$proj"
+xcodegen generate --spec "\$spec" --project "\$LAA_MB_SRC" >/dev/null
+xcodebuild archive -hideShellScriptEnvironment \
+  -project "\$proj" \
+  -scheme Conduit \
+  -configuration Release \
+  -destination 'generic/platform=macOS,variant=Mac Catalyst' \
+  -archivePath "\$LAA_MB_OUT/LAA.xcarchive" \
+  -derivedDataPath "\$LAA_MB_DD" \
+  -clonedSourcePackagesDirPath "\$LAA_MB_PACKAGES" \
+  -packageAuthorizationProvider netrc \
+  CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGNING_REQUIRED=NO \
+  CODE_SIGN_IDENTITY="" \
+  DEVELOPMENT_TEAM="${team}" \
+  CURRENT_PROJECT_VERSION="${build_number}" \
+  "ARCHS=${mac_archs}" ONLY_ACTIVE_ARCH=NO \
+  > "\$LAA_MB_OUT/archive.log" 2>&1
+rm -rf "\$pkg_dir"
+EOF
+)"
+    mb_rc=0
+    env -u ASC_KEY -u ASC_KEY_ID -u ASC_ISSUER_ID -u LAA_BRIDGE_URL -u LAA_RELAY_PUBLIC_URL \
+        -u LAA_DEVID_P12_B64 -u LAA_DEVID_P12_PASSWORD \
+      "$mb_bin" dispatch --macbook --no-fallback-mini --mb-wait "${LAA_MB_WAIT:-600}" \
+        --src "$repo" --name "hortensia-mac-${build_number}" \
+        --cache-key hermes-conduit --scheme release-mac \
+        --out "$work/mb-out" \
+        ${mb_pkg_args[@]+"${mb_pkg_args[@]}"} \
+        ${mb_fresh_args[@]+"${mb_fresh_args[@]}"} \
+        --exclude node_modules --exclude /build \
+        --cmd "$mb_cmd" || mb_rc=$?
+    if [ "$mb_rc" -eq 0 ] && [ -d "$work/mb-out/LAA.xcarchive" ]; then
+        printf 'Injecting private endpoints & pre-signing Mac Catalyst archive on Mac mini...\n'
+        /usr/bin/python3 "$mb_helper" prepare-archive \
+            --archive "$work/mb-out/LAA.xcarchive" --platform catalyst --repo "$repo" --team "$team" --inject-endpoints \
+            || fail 'Mac mini Catalyst archive endpoint injection / pre-signing failed'
+        if [ -f /Users/laa/hq/harness/app_gate.py ] && [ "$commit" != unknown ]; then
+            dirty_flag=()
+            [ "$tree_status" = clean ] || dirty_flag=(--dirty)
+            /usr/bin/python3 /Users/laa/hq/harness/app_gate.py receipt hortensia \
+                --commit "$commit" --platform macos --scheme Conduit --archive "$work/mb-out/LAA.xcarchive" \
+                --source macbook+mini ${dirty_flag[@]+"${dirty_flag[@]}"} >/dev/null 2>&1 || true
+        fi
+        from_archive="$work/mb-out/LAA.xcarchive"
+        export LAA_MAC_FROM_ARCHIVE="$from_archive"
+    elif [ "$mb_rc" -eq 75 ] && [ "${LAA_MACBOOK_COMPILE:-auto}" != "1" ]; then
+        printf 'warning: MacBook unavailable (exit 75); falling back to Mac mini Catalyst archive\n' >&2
+        rm -rf "$work/mb-out"
+    else
+        if [ -f "$work/mb-out/archive.log" ]; then
+            grep -E "error:|BUILD FAILED" "$work/mb-out/archive.log" | head -n 40 >&2 || true
+        fi
+        fail "MacBook Catalyst archive failed (exit $mb_rc); see $work/mb-out/archive.log"
+    fi
 fi
 
 # Acquire the shared build slot ONLY for xcodegen + archive + Developer ID export;

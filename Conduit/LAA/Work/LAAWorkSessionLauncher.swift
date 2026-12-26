@@ -88,7 +88,7 @@ struct LAAWorkSessionLauncher: View {
          projectID: String = "", onCreated: @escaping (LAAWorkSession) -> Void) {
         self.drafts = drafts; self.onCreated = onCreated
         _projects = State(initialValue: projects)
-        _options = State(initialValue: options)
+        _options = State(initialValue: options?.parentOptions())
         openedFrom = projectID
         _projectID = State(initialValue: projectID)
     }
@@ -97,7 +97,10 @@ struct LAAWorkSessionLauncher: View {
         LAAWorkSessionProjects.choices(projects).first { $0.id == projectID }
     }
 
-    private var favorites: [LAAWorkModelFavorite] { LAAWorkModelPreferences.decode(favoritesRaw) }
+    private var favorites: [LAAWorkModelFavorite] {
+        let ids = Set(options?.profiles.map(\.id) ?? [])
+        return LAAWorkModelPreferences.decode(favoritesRaw).filter { ids.contains($0.profile) }
+    }
     private var selected: LAAWorkSessionOptions.Profile? { options?.profiles.first { $0.id == profile } }
     private var current: LAAWorkModelFavorite { LAAWorkModelFavorite(profile: profile, fast: fast && selected?.fast == true) }
     private var key: ComposerDraftKey? { bridge.deviceID.map { LAAWorkDrafts.key(deviceID: $0, target: "launch-session") } }
@@ -113,7 +116,7 @@ struct LAAWorkSessionLauncher: View {
         submissions.hasActivePhase(for: activeRequests.map(\.id)) ?? (starting || resolving ? .submitting : nil)
     }
     private var textOnly: Bool {
-        selected?.provider == "pi-colab-llm"
+        selected?.provider == "pi-refuseless"
     }
     private var requestText: String {
         if !attachments.isEmpty && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "添付画像を確認してください。" }
@@ -200,7 +203,7 @@ struct LAAWorkSessionLauncher: View {
             let previous = profile
             let keepPersistent = usesPersistent
             let keepFast = fast
-            if let configuration { options = configuration }
+            if let configuration { options = configuration.parentOptions() }
             // Revalidate the latest manual pick, including any changed billing or data constraints.
             restoreModel()
             if previous == profile, selected?.supportsPersistent == true {
@@ -607,7 +610,7 @@ struct LAAWorkSessionLauncher: View {
         guard let options else { profile = ""; return }
         if let model = choices.model {
             guard let matched = options.profiles.first(where: model.matches),
-                  matched.effort.lowercased() != "max" else {
+                  matched.uncensored != true, matched.effort.lowercased() != "max" else {
                 profile = ""; fast = false
                 error = "前のモデルの利用条件が変わりました。選び直してください。"; return
             }
@@ -664,13 +667,13 @@ struct LAAWorkSessionLauncher: View {
     }
 
     private func toggleFavorite() {
-        var items = favorites
+        var items = LAAWorkModelPreferences.decode(favoritesRaw)
         if let index = items.firstIndex(of: current) { items.remove(at: index) } else { items.append(current) }
         favoritesRaw = LAAWorkModelPreferences.encode(items)
     }
 
     private func removeFavorite(_ item: LAAWorkModelFavorite) {
-        favoritesRaw = LAAWorkModelPreferences.encode(favorites.filter { $0 != item })
+        favoritesRaw = LAAWorkModelPreferences.encode(LAAWorkModelPreferences.decode(favoritesRaw).filter { $0 != item })
     }
 
     private func restoreDraft(_ key: ComposerDraftKey) {

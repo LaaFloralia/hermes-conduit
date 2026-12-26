@@ -382,7 +382,7 @@ test('R4 sessionService coalesces concurrent createSession calls and blocks non-
     adapter,
     findWorkspace: async () => ({ path: '/Users/laa' }),
     findProject: (id) => projects.get(id),
-    choices: () => ({ profiles: [{ id: 'neon-high', provider: 'antigravity', available: true }] }),
+    choices: () => ({ profiles: [{ id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true }] }),
     quotaGate: () => ({ decision: 'allow' }),
     outboxPollMs: 0,
     now: () => clock,

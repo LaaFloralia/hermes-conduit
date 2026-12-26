@@ -110,14 +110,32 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertEqual(byProvider["opencode-go"]?.map(\.nonConfidential), [true])
     }
 
-    func testNewSessionUsesPromotedDirectHighOnlyWhenAvailable() {
+    func testNewParentOptionsRejectStaleBindingsAndKeepRunningSwitches() throws {
+        let json = #"""
+        {"profiles":[
+          {"id":"preset-helium-ds1214","label":"Small","provider":"antigravity","model":"preset:helium-ds1214","effort":"high","fast":false,"preset":true,"presetParentProfile":"neon-high"},
+          {"id":"preset-uncensored-abliterated","label":"Manual","provider":"pi-refuseless","model":"preset:uncensored-abliterated","effort":"high","fast":false,"preset":true,"presetParentProfile":"pi-deepseek-1214-abliterated-fast-high","manual":true,"nonConfidential":true,"uncensored":true},
+          {"id":"opus-high","label":"Opus","provider":"claude","model":"claude-opus-5-6","effort":"high","fast":false}
+        ],"defaultProfile":"opus-high","defaultMode":"bypass"}
+        """#
+        let options = try JSONDecoder().decode(LAAWorkSessionOptions.self, from: Data(json.utf8))
+        XCTAssertEqual(options.parentOptions().profiles.map(\.id), ["preset-helium-ds1214", "preset-uncensored-abliterated"])
+        XCTAssertEqual(options.parentOptions(projectDefault: true).profiles.map(\.id), ["preset-helium-ds1214"])
+        XCTAssertEqual(options.switchingOptions.profiles.count, 3)
+        var stale = options.profiles[0]
+        stale.presetParentProfile = "helium-high"
+        XCTAssertFalse(stale.eligibleWorkParent)
+        XCTAssertFalse(LAAWorkModelSelection.isAllowedInitialDefault(options.profiles[1]))
+    }
+
+    func testNewSessionRejectsPromotedDirectHighRegardlessOfAvailability() {
         let key = "pi-deepinfra-deepseek-flash-high"
         for available in [true, false] {
             let direct = profile(key, "pi-deepinfra", "deepseek-ai/DeepSeek-V4.1-Flash-1214",
                                  "DS1214", "high", available: available, manual: true)
             let options = LAAWorkSessionOptions(profiles: [direct], defaultProfile: key, defaultMode: "bypass")
             let choice = LAAWorkModelSelection.initialDefaultProfile(in: options, last: nil)
-            XCTAssertEqual(choice.profile, available ? key : "")
+            XCTAssertEqual(choice.profile, "")
             XCTAssertFalse(choice.fast)
         }
     }

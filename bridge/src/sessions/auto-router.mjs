@@ -4,7 +4,8 @@ import { appendFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BridgeError } from '../errors.mjs';
-import { isFixedWorkProfile, isStudioProduction, googleExhausted, is3D, important3D } from './assignment.mjs';
+import { isFixedWorkProfile, isStudioProduction, is3D, important3D } from './assignment.mjs';
+import { sameNeonTransport, validParentPreset } from './work-parents.mjs';
 import {
   claudeMaxEnabled,
   claudeMaxEnabledFromFile,
@@ -13,10 +14,14 @@ import {
 } from './options.mjs';
 
 export const TIERS = Object.freeze(['S', 'M', 'L', 'Hard', 'Critical']);
-export const ROUTE_POLICY = 'bridge-subscriptions-v2';
+export const ROUTE_POLICY = 'bridge-subscriptions-v3';
 const ASTRA = 'pi-gpt-6.3-astra-high';
 const ASTRA_XHIGH = 'pi-gpt-6.3-astra-xhigh';
 const SPECIALIST = new Set(['design', 'implementation', 'architecture', 'security', 'review', 'trading']);
+function hasClaudeWorkers(registry) {
+  return registry?.dispatch?.claudeAgents?.['design-worker.md'] === 'opus-medium'
+    || registry?.dispatch?.claudeWork?.enabled === true;
+}
 function hasAstra(registry, id) {
   const entry = registry?.profiles?.[id];
   return registry?.pools?.['chatgpt-sub']?.status === 'active' && entry?.pool === 'chatgpt-sub'
@@ -190,29 +195,33 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
   const visual = !gateRole && (studio || domain === 'design' || threeD);
   const critical = domain === 'trading' || tier === 'Critical';
   const hard = hardTask || tier === 'L' || domain === 'security';
-  const exhausted = googleExhausted(maxWork);
+  // A design/review topic does not turn a Work parent into a specialist. Quota
+  // exhaustion holds the launch, never changes the parent to another subscription.
+  if (!isChild && !advising) {
+    if (domain === 'routine') {
+      if (tier === 'S' || hardTask) return { hold: tier === 'S' ? 'routine_code_only' : 'routine_parent_review', worker: null, advisor: null };
+      return { profile: 'neon-high', fallback: null, worker: null, advisor: null };
+    }
+    const elevated = critical || hardTask || important;
+    const profile = elevated ? 'neon-xhigh' : 'neon-high';
+    const preset = elevated ? 'preset-neon-astra-helium' : tier === 'S' ? 'preset-helium-ds1214' : 'preset-neon-ds1214';
+    const spec = resolved.registry?.orchestratorPresets?.find(p => p.id === preset);
+    return { profile, fallback: null, worker: pickDs('high'),
+      advisor: elevated && hasAstra(resolved.registry, ASTRA_XHIGH) ? ASTRA_XHIGH : null,
+      ...(validParentPreset(spec) ? { preset } : {}) };
+  }
   if (visual && !maxWork && (astraActive || studio || threeD)) return { hold: 'studio_route_unavailable' };
-  if (maxWork && domain !== 'routine' && (visual || (!isChild && exhausted && !gateRole))) {
-    const hold = visual ? 'studio_route_unavailable' : 'claude_route_unavailable';
-    if (!resolved.claudeMax || !maxWork?.enabled) return { hold };
+  if (maxWork && domain !== 'routine' && visual) {
+    const hold = 'studio_route_unavailable';
+    if (!resolved.claudeMax || !hasClaudeWorkers(resolved.registry)) return { hold };
     const effort = (visual && threeD && important) || critical ? 'xhigh' : hard ? 'high' : 'medium';
     const special = visual && effort === 'xhigh';
     const profile = special ? `opus-56-${effort}` : `opus-${effort}`;
-    const preset = special ? maxWork.design
-      : critical ? maxWork.critical : hard ? maxWork.hard : maxWork.normal;
-    const spec = resolved.registry.orchestratorPresets?.find(p => p.id === preset);
-    const worker = pickDs(effort === 'medium' ? 'medium' : 'high');
+    // Child eligibility must not depend on a removed parent preset.
     const seat = resolved.registry.profiles?.[profile];
-    const allowedOpusParents = new Set([
-      spec?.parentProfile,
-      ...Object.values(spec?.effortProfiles ?? {}),
-      spec?.designProfile,
-    ].filter((x) => typeof x === 'string' && x));
-    if (!spec || !isStandingProfile(profile, resolved) || !allowedOpusParents.has(profile)
-      || spec.harnessId !== 'claude' || !worker || !spec.workers?.includes(worker)
-      || seat?.model !== 'claude-opus-5-6' || seat.effort !== effort || seat.pool !== 'claude-ultra') return { hold };
-    return isChild ? { profile, fallback: null, worker: null, advisor: null }
-      : { profile, fallback: null, worker, advisor: spec.adviser, preset };
+    if (!isStandingProfile(profile, resolved) || seat?.harness !== 'claude' || seat.manual
+      || seat.model !== 'claude-opus-5-6' || seat.effort !== effort || seat.pool !== 'claude-ultra') return { hold };
+    return { profile, fallback: null, worker: null, advisor: null };
   }
   if (gateRole && astraActive) {
     // Owner 2026-12-24: Veritas review/RSI is strictly Astra High across all tiers; Adviser/critical_implementation allow XHigh.
@@ -221,7 +230,7 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     return { profile, fallback: null, worker: null, advisor: null };
   }
   if (isChild) {
-    if (parentProvider === 'claude' && resolved.claudeMax && maxWork?.enabled) {
+    if (parentProvider === 'claude' && resolved.claudeMax && hasClaudeWorkers(resolved.registry)) {
       const profile = pickDs(hard || critical ? 'high' : 'medium');
       return profile ? { profile, fallback: null, worker: null, advisor: null } : { hold: 'child_transport_unavailable' };
     }
@@ -230,11 +239,6 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     if (dsChild) {
       return { profile: dsChild, fallback: null, worker: null, advisor: null };
     }
-  } else if (astraActive && domain !== 'routine') {
-    const elevated = critical || hardTask;
-    return { profile: elevated ? 'neon-xhigh' : 'neon-high', fallback: null, worker: pickDs('high'),
-      advisor: elevated && hasAstra(resolved.registry, ASTRA_XHIGH) ? ASTRA_XHIGH : null,
-      preset: elevated ? 'preset-neon-astra-helium' : 'preset-neon-ds1214' };
   }
   const [parent, worker, advisor] = cell.split('/');
   if (domain === 'routine' && (parent === 'C' || TIERS.indexOf(tier) >= 3)) {
@@ -364,12 +368,12 @@ export function isStandingProfile(id, opts = {}) {
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
   if ([ASTRA, ASTRA_XHIGH].includes(id)) return hasAstra(registry, id);
   if (id === 'opus-max' || id === 'opus-56-max') return false;
-  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && id === 'opus-56-xhigh') {
+  if (claudeMax && hasClaudeWorkers(registry) && id === 'opus-56-xhigh') {
     const seat = registry.profiles?.[id];
     return seat?.harness === 'claude' && seat.model === 'claude-opus-5-6'
       && seat.pool === 'claude-ultra' && !seat.manual && id === `opus-56-${seat.effort}`;
   }
-  if (claudeMax && registry?.dispatch?.claudeWork?.enabled && /^opus-(medium|high|55-high|xhigh)$/.test(id)) return true;
+  if (claudeMax && hasClaudeWorkers(registry) && /^opus-(medium|high|55-high|xhigh)$/.test(id)) return true;
   if ((claudeMax ? STANDING_ALL_RE : STANDING_CLAUDE_OFF_RE).test(id)) return true;
   return isPiGooglePrimary(registry) && STANDING_PI_GOOGLE_RE.test(id);
 }
@@ -382,11 +386,11 @@ const GOOGLE_TRANSPORT_SUB_REASONS = new Set([
 ]);
 const receivedQuotaSignal = (v) => v?.raw?.schema === 'laa.quota-gate.v1' && EXHAUSTION.has(v.reason);
 
-export async function admitRoute(plan, { check, offered, quotaError }) {
+export async function admitRoute(plan, { check, offered, quotaError, workParent = true }) {
   if (plan.hold) throw new BridgeError(409, plan.hold, 'automatic launch held for parent review');
   const first = offered(plan.profile);
   if (!first) {
-    if (!isFixedWorkProfile(plan.profile) && plan.fallback && offered(plan.fallback)) {
+    if (!workParent && !isFixedWorkProfile(plan.profile) && plan.fallback && offered(plan.fallback)) {
       const alternate = await check(plan.fallback);
       if (alternate?.decision !== 'allow') throw quotaError(alternate ?? {});
       return { offered: offered(plan.fallback), substitution: { requestedProfile: plan.profile, resolvedProfile: plan.fallback, reason: 'primary_not_offered', resetsAt: null } };
@@ -400,7 +404,7 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
     && GOOGLE_TRANSPORT_SUB_REASONS.has(verdict.reason)
     && verdict.profile && verdict.profile !== plan.profile) {
     const sub = offered(verdict.profile);
-    if (sub) {
+    if (sub && (!workParent || sameNeonTransport(plan.profile, sub, verdict.reason))) {
       return {
         offered: sub,
         substitution: verdict.substitution ?? {
@@ -412,7 +416,7 @@ export async function admitRoute(plan, { check, offered, quotaError }) {
       };
     }
   }
-  if (!plan.fallback || !receivedQuotaSignal(verdict) || !offered(plan.fallback)) throw quotaError(verdict ?? {});
+  if (workParent || !plan.fallback || !receivedQuotaSignal(verdict) || !offered(plan.fallback)) throw quotaError(verdict ?? {});
   const alternate = await check(plan.fallback);
   if (alternate?.decision !== 'allow') throw quotaError(alternate ?? {});
   return { offered: offered(plan.fallback), substitution: { requestedProfile: plan.profile, resolvedProfile: plan.fallback,

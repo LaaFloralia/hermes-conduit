@@ -15,24 +15,23 @@ const styleLine = (config) => advisorTask({ flow, config }).prompt.split('\n').f
 const withProfiles = (allowedProfiles, claudeMax) => ({ ...base, claudeMax, advisorProfiles: [],
   implementation: { ...base.implementation, defaultProfile: allowedProfiles[0], allowedProfiles } });
 
-test('the adviser briefs neon-* packages by outcome and keeps explicit steps for limited seats', () => {
+test('the adviser briefs only Neon parents even with stale API and limited seats', () => {
   const on = styleLine(withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'], true));
   assert.ok(on.includes('for neon-high / neon-xhigh state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only'));
   assert.ok(on.includes('no step-by-step recipe or wording'));
-  assert.ok(on.includes('For hydrogen-high / hydrogen-medium keep explicit ordered steps.'));
+  assert.ok(!on.includes('hydrogen-'));
   assert.ok(!on.includes('opus-'), 'retired opus profiles excluded');
   assert.ok(on.endsWith('Every seat keeps its owned files, acceptance checks and the hand-off slip.'));
 
   const off = withProfiles(['neon-high', 'neon-xhigh', 'hydrogen-high', 'hydrogen-medium'], false);
   const offLine = styleLine(off);
-  assert.ok(offLine.includes('For hydrogen-high / hydrogen-medium keep explicit ordered steps'));
+  assert.equal(offLine, on);
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advisorTask({ flow, config: off }).prompt), false);
 
   const override = styleLine(withProfiles(['pi-api-neon-high', 'pi-api-hydrogen-high'], false));
-  assert.ok(override.includes('for pi-api-neon-high state the goal'));
-  assert.ok(override.includes('For pi-api-hydrogen-high keep explicit ordered steps.'));
-
-  assert.equal(styleLine(withProfiles(['hydrogen-high'], false)), undefined, 'no Neon seat, no Neon rule');
+  assert.ok(override.includes('for neon-high state the goal'));
+  assert.ok(!override.includes('pi-api-'));
+  assert.equal(styleLine(withProfiles(['hydrogen-high'], false)), override);
 });
 
 test('a maximal request and staff digest never clip the adviser contract or its closing fence', () => {
@@ -86,5 +85,5 @@ test('harness unhobbling guidance covers frontier high-effort seats without leak
   assert.ok(off.includes('neon-high / neon-xhigh'));
   assert.equal(CLAUDE_SUB_ID_IN_TEXT.test(advisorTask({ flow, config: offCfg }).prompt), false);
 
-  assert.equal(unhobbleLine(withProfiles(['hydrogen-high'], false)), undefined, 'no frontier seat, no frontier unhobbling line');
+  assert.ok(unhobbleLine(withProfiles(['hydrogen-high'], false)).includes('(neon-high)'));
 });

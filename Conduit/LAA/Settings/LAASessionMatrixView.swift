@@ -28,7 +28,7 @@ struct LAASessionMatrixView: View {
                     .foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text(verbatim: "Googleの利用枠の有無で親が切り替わります。今どちらが有効かはここには表示しません。")
+                Text(verbatim: "Googleの利用枠が切れても、親を別のモデルに切り替えません。ここには現在の残量は表示しません。")
                     .laaTextStyle(.secondary)
                     .foregroundStyle(LAAColor.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)

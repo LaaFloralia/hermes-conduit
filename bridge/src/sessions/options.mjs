@@ -1,4 +1,4 @@
-import { googleExhausted } from './assignment.mjs';
+import { parentChoices, validParentPreset } from './work-parents.mjs';
 // /v1/session-options — the model/effort choices the app offers for a new
 // session, read from the HQ model table (hq/harness/models.json) that
 // laa-personal-agent resolves profiles against. Reading the same file keeps the
@@ -12,7 +12,6 @@ import { BridgeError } from '../errors.mjs';
 import { supportsPersistent } from './features.mjs';
 import { providerAvailability, withAvailability } from './availability.mjs';
 import { entranceProfiles, workRoute } from './entrance-profiles.mjs';
-import { geminiApiOverrideActive } from './gemini-api-override.mjs';
 import {
   RETIRED_PROVIDERS,
   WORKER_ONLY_PROVIDERS,
@@ -333,14 +332,11 @@ function pickerOptions(table, availability) {
       }
     }
   }
-  // Owner 2026-12-24: publish the 7 approved Orchestrator+Swarm presets (6 standard + 1 uncensored) as
-  // Session-only selectable rows in Hortensia New Session without colliding on wire model IDs
-  // or leaking into Staff Chat. Multi-effort presets (`effortProfiles`, e.g. `preset-opus-ds1214`)
-  // group under a single Model Picker row with Medium / High / XHigh in the Effort Picker.
+  // Presets are Session-only. Never expose a stale parent binding from an older registry.
   const maxForbidden = table.dispatch?.effortRules?.maxForbidden === true;
   const presetModels = [];
   for (const preset of Array.isArray(table.orchestratorPresets) ? table.orchestratorPresets : []) {
-    if (!preset || typeof preset.id !== 'string' || typeof preset.label !== 'string'
+    if (!validParentPreset(preset) || typeof preset.label !== 'string'
       || typeof preset.parentProfile !== 'string' || !knownHarnesses.has(preset.harnessId)) continue;
     const parentProf = table.profiles?.[preset.parentProfile];
     const parentModel = parentProf ? table.models?.[parentProf.model] : null;
@@ -358,7 +354,7 @@ function pickerOptions(table, availability) {
     const manual = preset.manual === true || parentProf.manual === true;
     const effortMapEntries = (preset.effortProfiles && typeof preset.effortProfiles === 'object' && !Array.isArray(preset.effortProfiles))
       ? Object.entries(preset.effortProfiles).filter(([effKey, pid]) => {
-        if (maxForbidden && effKey === 'max') return false;
+        if (pid !== preset.parentProfile || (maxForbidden && effKey === 'max')) return false;
         const ep = table.profiles?.[pid];
         return ep && ep.harness === provider && ep.pool === parentProf.pool && ep.effort === effKey;
       })
@@ -432,18 +428,20 @@ function pickerOptions(table, availability) {
     });
   }
   const allModels = [...presetModels.filter((row) => row.harnessId === 'antigravity'), ...models, ...presetModels.filter((row) => row.harnessId !== 'antigravity')];
+  // The design child used to be discovered via a parent preset. Keep it
+  // resolvable for attached children after that preset disappears from HQ.
+  const design = table.profiles?.['opus-56-xhigh'];
+  const opus = profiles.get('opus-xhigh');
+  if (opus?.provider === 'claude' && design?.harness === 'claude' && design.effort === 'xhigh'
+    && design.pool === 'claude-ultra' && !design.manual && table.models?.[design.model]?.modelId === opus.model) {
+    profiles.set('opus-56-xhigh', { ...opus, id: 'opus-56-xhigh' });
+  }
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(allModels.flatMap((row) => [row.harnessId, row.fastHarness]));
-  const apiOverride = geminiApiOverrideActive();
-  // Owner correction 2026-12-19 (req_521cef655654): DS1214 is never the default Session parent.
-  const effectiveDefault = validDefault
-    ? (apiOverride && profiles.has('pi-api-neon-high') && profiles.get('pi-api-neon-high')?.available !== false
-      ? 'pi-api-neon-high'
-      : (mandatoryPiGoogle && !(claudeMax && googleExhausted(table.dispatch?.claudeWork)) && profiles.has('pi-neon-high') && profiles.get('pi-neon-high')?.available !== false
-        ? 'pi-neon-high'
-        : defaultProfile))
-    : null;
-  const result = { profiles: published, switchProfiles: published,
+  // Models and switchProfiles also supply running-session efforts and Chat. Narrow only launch choices.
+  const parents = parentChoices(published);
+  const effectiveDefault = parents.find(p => p.id === 'neon-high' && p.available !== false)?.id ?? null;
+  const result = { profiles: parents, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? allModels : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };
@@ -515,7 +513,7 @@ export function sessionOptionsReader({ file = resolveModelsFile(), availability 
   };
   const readOptions = () => {
     const options = sessionOptionsFrom(readTable(), availability ? (provider) => availability.get(provider) : null);
-    if (options.profiles.length === 0) {
+    if (options.profiles.length === 0 && !options.switchProfiles?.length) {
       throw new BridgeError(503, 'options_unavailable', 'the model table lists no usable profile', { retryable: true });
     }
     return options;
