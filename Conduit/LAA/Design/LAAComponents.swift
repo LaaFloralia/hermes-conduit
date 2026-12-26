@@ -32,13 +32,39 @@ struct LAATabHeaderRow<Trailing: View>: View {
     let title: String
     var identifier = ""
     @ViewBuilder var trailing: () -> Trailing
+    @Environment(\.laaProfileSheet) private var profileSheet
+
+    private var heading: some View {
+        HStack(spacing: LAASpace.s8) {
+            LAAProfileButton()
+            LAAScreenHeader(title: title, identifier: identifier)
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        if Trailing.self != EmptyView.self {
+            LAAGlassClusterScope(spacing: LAASpace.s4) { trailing() }
+        }
+    }
 
     var body: some View {
-        HStack(alignment: .center, spacing: LAAButtonMetrics.clusterSpacing) {
-            LAAScreenHeader(title: title, identifier: identifier)
-            if Trailing.self != EmptyView.self {
-                LAAGlassClusterScope(spacing: LAASpace.s4) {
-                    trailing()
+        Group {
+            if profileSheet != nil {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: LAASpace.s8) {
+                        heading.fixedSize(horizontal: true, vertical: false)
+                        Spacer(minLength: 0)
+                        actions
+                    }
+                    VStack(alignment: .trailing, spacing: LAASpace.s8) {
+                        heading
+                        actions
+                    }
+                }
+            } else {
+                HStack(spacing: LAAButtonMetrics.clusterSpacing) {
+                    LAAScreenHeader(title: title, identifier: identifier)
+                    actions
                 }
             }
         }

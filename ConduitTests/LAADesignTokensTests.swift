@@ -318,9 +318,8 @@ final class LAADesignTokensTests: XCTestCase {
         XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(.nan, count: count, itemWidth: itemWidth, inset: inset), low, accuracy: 0.001)
         XCTAssertEqual(LAAGlassTravelingLens.clampedCenterX(.infinity, count: count, itemWidth: itemWidth, inset: inset), low, accuracy: 0.001)
 
-        // Lifted lens & switch thumb swell invariants.
+        // Inner segment highlights only. The system owns tab and switch behavior.
         XCTAssertEqual(LAAGlassTravelingLens.liftedScale, 1.04, accuracy: 0.0001)
-        XCTAssertEqual(LAALiquidGlassToggleStyle.pressedThumbScale, 1.12, accuracy: 0.0001)
     }
 
     func testChromeButtonMetricsDocPlusInvariants() {

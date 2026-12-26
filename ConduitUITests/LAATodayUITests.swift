@@ -90,6 +90,8 @@ final class LAATodayUITests: XCTestCase {
             add(shot)
             app.buttons["laa.settings.done"].tap()
             XCTAssertTrue(app.staticTexts["laa.today.title"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.laaTab("Plan").isSelected, "Settings dismissal keeps Plan selected")
+            XCTAssertTrue(app.laaSettingsEntry.exists, "Profile entry returns after Settings")
             app.terminate()
         }
     }
@@ -102,10 +104,21 @@ final class LAATodayUITests: XCTestCase {
         defer { app.terminate() }
 
         XCTAssertTrue(app.staticTexts["laa.today.title"].waitForExistence(timeout: 30))
+        #if !targetEnvironment(macCatalyst)
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 10), "Native tab bar missing")
+        let tabTitles = ["Chat", "Work", "Plan", "Focus", "Astrantia"]
+        let tabs = tabBar.buttons.allElementsBoundByIndex.filter { !$0.label.isEmpty }
+            .sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(tabs.map(\.label), tabTitles, "Five native tabs in exact order")
+        XCTAssertEqual(tabs.filter(\.isSelected).map(\.label), ["Plan"], "Plan is selected on Today")
+        XCTAssertFalse(app.laaTab("Doc").exists, "Doc must not return to the tab bar")
+        #else
         for name in ["Chat", "Work", "Plan", "Focus", "Astrantia"] {
-            XCTAssertTrue(app.buttons[name].exists, "Missing tab \(name)")
+            XCTAssertTrue(app.laaTab(name).exists, "Missing tab \(name)")
         }
-        XCTAssertFalse(app.buttons["Doc"].exists, "Doc must not return to the tab bar")
+        XCTAssertFalse(app.laaTab("Doc").exists, "Doc must not return to the tab bar")
+        #endif
         XCTAssertFalse(app.buttons["laa.today.section.goals"].exists, "Goals moved to Focus")
         XCTAssertFalse(app.buttons["laa.today.section.alignment"].exists, "Align moved to Focus")
 
@@ -132,12 +145,18 @@ final class LAATodayUITests: XCTestCase {
         XCTAssertTrue(modes.waitForExistence(timeout: 5))
         XCTAssertEqual(modes.buttons.count, 4)
 
-        // Floating mode dock must never overlap or obscure LAAGlassTabBar.
+        // Floating mode dock must never overlap the native tab bar; the profile entry lives in the header.
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertLessThanOrEqual(modes.frame.maxY, tabBar.frame.minY,
+                                 "Calendar mode dock overlaps the native tab bar")
         let settingsEntry = app.buttons["laa.tabbar.app"]
-        if settingsEntry.waitForExistence(timeout: 5) {
-            XCTAssertLessThanOrEqual(modes.frame.maxY, settingsEntry.frame.minY,
-                                     "Calendar mode dock overlaps bottom LAAGlassTabBar")
-        }
+        XCTAssertTrue(settingsEntry.waitForExistence(timeout: 5), "Profile entry missing on Today")
+        XCTAssertTrue(settingsEntry.label.contains("Settings"), "Profile entry AX label: \(settingsEntry.label)")
+        XCTAssertLessThanOrEqual(settingsEntry.frame.maxY, tabBar.frame.minY,
+                                 "Profile entry must sit above the native tab bar")
+        XCTAssertLessThan(settingsEntry.frame.midY, app.windows.firstMatch.frame.midY,
+                          "Profile entry must sit in the header, not the bottom bar")
+        #endif
 
         // Switch calendar modes D -> W -> M -> Y -> Agenda -> D.
         for id in ["laa.calendar.mode.week", "laa.calendar.mode.month", "laa.calendar.mode.year",

@@ -9,18 +9,24 @@ final class LAAShellNavigationUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-laa-tab", "work", "-LAA_UI_TEST_ISOLATED_BRIDGE"]
         app.launchInLab()
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "Native tab bar missing")
+        #endif
         for name in ["Chat", "Work", "Plan", "Focus", "Astrantia"] {
             XCTAssertTrue(app.laaTab(name).waitForExistence(timeout: 30), "Missing tab \(name)")
         }
+        XCTAssertTrue(app.laaTab("Work").isSelected, "Work opens selected")
         XCTAssertFalse(app.laaTab("Doc").exists, "Doc stays in Freesia and must not reappear")
         XCTAssertTrue(app.buttons["work.section.projects"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["work.section.tasks"].exists)
         XCTAssertTrue(app.buttons["work.section.projects"].isSelected, "Work opens on Projects (owner, 2026-11-23)")
         app.laaTab("Focus").tap()
+        XCTAssertTrue(app.laaTab("Focus").isSelected, "Focus is selected after tapping its tab")
         XCTAssertTrue(app.staticTexts["laa.focus.title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["laa.focus.section.goals"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["laa.focus.section.alignment"].exists)
         app.laaTab("Work").tap()
+        XCTAssertTrue(app.laaTab("Work").isSelected, "Work is selected after tapping its tab")
         for name in ["sessions", "decisions"] {
             let segment = app.buttons["work.section.\(name)"]
             XCTAssertTrue(segment.waitForExistence(timeout: 10))
@@ -44,6 +50,7 @@ final class LAAShellNavigationUITests: XCTestCase {
         // Unpaired, AI usage waits for the Mac like the other Work sections.
         XCTAssertTrue(app.buttons["work.connect"].waitForExistence(timeout: 10))
         app.laaTab("Astrantia").tap()
+        XCTAssertTrue(app.laaTab("Astrantia").isSelected, "Astrantia is selected after tapping its tab")
         // Drive is inside Astrantia, not a separate tab or pushed page.
         XCTAssertTrue(app.staticTexts["laa.assets.title"].waitForExistence(timeout: 10))
         let studio = app.buttons["laa.atelier.section.atelier"]
@@ -53,6 +60,9 @@ final class LAAShellNavigationUITests: XCTestCase {
         XCTAssertTrue(drive.waitForExistence(timeout: 10)); drive.tap()
         XCTAssertTrue(drive.isSelected)
         XCTAssertFalse(studio.isSelected)
+        let entry = app.laaSettingsEntry
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "Profile entry missing on Astrantia")
+        XCTAssertTrue(entry.label.contains("Settings"), "Profile entry AX label: \(entry.label)")
         app.openLAASettings()
         XCTAssertTrue(app.buttons["settings.chat"].waitForExistence(timeout: 10))
     }
@@ -75,8 +85,14 @@ final class LAAShellNavigationUITests: XCTestCase {
         let back = app.buttons["laa.brain.back"]
         XCTAssertTrue(back.waitForExistence(timeout: 10))
         XCTAssertTrue(app.laaSettingsEntry.waitForNonExistence(timeout: 10))
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertFalse(app.laaTab("Work").exists, "Document detail hides the native tab bar")
+        #endif
         back.tap()
         XCTAssertTrue(app.laaSettingsEntry.waitForExistence(timeout: 10))
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertTrue(app.laaTab("Work").waitForExistence(timeout: 10), "Back restores the native tab bar")
+        #endif
     }
 
     func testExistingChatRouteHidesTabBar() {
@@ -89,6 +105,10 @@ final class LAAShellNavigationUITests: XCTestCase {
         app.launchInLab()
         XCTAssertTrue(app.textViews["composer.field"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.laaSettingsEntry.waitForNonExistence(timeout: 10))
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertFalse(app.tabBars.firstMatch.exists, "Conversation hides the native tab bar")
+        XCTAssertFalse(app.laaTab("Chat").exists, "Conversation hides the Chat tab")
+        #endif
     }
 
     func testCallPresentationHidesTabBar() {
@@ -97,6 +117,9 @@ final class LAAShellNavigationUITests: XCTestCase {
         app.launchInLab()
         XCTAssertTrue(app.staticTexts["laa.focus.title"].waitForExistence(timeout: 30))
         XCTAssertTrue(app.laaSettingsEntry.waitForNonExistence(timeout: 10))
+        #if !targetEnvironment(macCatalyst)
+        XCTAssertFalse(app.tabBars.firstMatch.exists, "Call presentation hides the native tab bar")
+        #endif
     }
     /// Opt-in only: the operator places a one-time code on this dedicated
     /// simulator's pasteboard. The code is pasted into SecureField, never

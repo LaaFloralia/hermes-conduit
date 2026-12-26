@@ -442,205 +442,23 @@ struct LAATabHeading: View {
     var body: some View { LAAScreenHeader(title: title, identifier: identifier) }
 }
 
-/// Native Liquid Glass switch toggle style across Hortensia (owner, 2026-12-07).
-/// Supports single-tap activation (WCAG 2.5.7) and tactile press/drag across the track
-/// (Liquid Glass UI *Flip* verb): while pressed or dragging under normal motion, the thumb
-/// smoothly swells horizontally (`1.12x`) with subtle clear-glass sheen on iOS 26+ and snaps
-/// to ON/OFF with `LAAGlassMotion.snappy` + `.sensoryFeedback(.selection)`.
+/// Native switch adapter for Hortensia toggles. The system switch keeps its
+/// standard accessibility and hit area; compact hides only the visual label.
 struct LAALiquidGlassToggleStyle: ToggleStyle {
-    static let pressedThumbScale: CGFloat = 1.12
     var showsLabel: Bool = true
 
+    @ViewBuilder
     func makeBody(configuration: Configuration) -> some View {
-        LAALiquidGlassSwitchBody(configuration: configuration, showsLabel: showsLabel)
-    }
-}
-
-private struct LAALiquidGlassSwitchBody: View {
-    let configuration: ToggleStyleConfiguration
-    let showsLabel: Bool
-
-    @Environment(\.laaDesktop) private var desktop
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.laaForceReduceMotion) private var forceReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.isEnabled) private var isEnabled
-
-    @State private var buttonPressed = false
-    @State private var dragTargetOn: Bool? = nil
-    @State private var suppressTap = false
-    @GestureState private var dragTouching = false
-
-    private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
-    private var reduceTransparency: Bool { systemReduceTransparency || forceReduceTransparency }
-    private var visualIsOn: Bool { dragTargetOn ?? configuration.isOn }
-    private var isEngaged: Bool { isEnabled && (buttonPressed || dragTargetOn != nil || dragTouching) }
-
-    var body: some View {
-        let scale: CGFloat = desktop ? LAAType.platformScale : 1
-        let trackWidth: CGFloat = (desktop ? 40 : 50) * scale
-        let trackHeight: CGFloat = (desktop ? 24 : 30) * scale
-        let thumbInset: CGFloat = 2 * scale
-        let thumbDiameter: CGFloat = trackHeight - thumbInset * 2
-        let hitHeight: CGFloat = desktop ? LAAControl.Mac.hitArea * scale : LAAControl.IPhone.hitArea
-        let isOn = visualIsOn
-        let swollen = isEngaged && !reduceMotion
-        let thumbWidth = swollen ? thumbDiameter * LAALiquidGlassToggleStyle.pressedThumbScale : thumbDiameter
-
-        let controlWidth = max(trackWidth, hitHeight)
-        let trackMidX = controlWidth - trackWidth / 2
-        let switchControl = Button {
-            guard !suppressTap else {
-                suppressTap = false
-                return
-            }
-            LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
-                configuration.isOn.toggle()
-            }
-        } label: {
-            ZStack(alignment: isOn ? .trailing : .leading) {
-                track(isOn: isOn, width: trackWidth, height: trackHeight)
-                thumb(isOn: isOn, width: thumbWidth, height: thumbDiameter, swollen: swollen)
-                    .padding(thumbInset)
-            }
-            .frame(width: trackWidth, height: trackHeight)
-            .animation(LAAGlassMotion.spring(.tactilePress, reduceMotion: reduceMotion), value: swollen)
-            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: reduceMotion), value: isOn)
-            .frame(minWidth: controlWidth, minHeight: hitHeight, alignment: .trailing)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(LAASwitchPressObserverStyle(isPressed: $buttonPressed))
-        .simultaneousGesture(dragGesture(trackMidX: trackMidX))
-        .sensoryFeedback(.selection, trigger: isOn)
-        .onChange(of: dragTouching) { _, touching in
-            guard !touching else { return }
-            Task { @MainActor in
-                if !dragTouching, dragTargetOn != nil {
-                    dragTargetOn = nil
-                }
-            }
-        }
-        .opacity(isEnabled ? 1 : 0.45)
-        .accessibilityValue(Text(verbatim: configuration.isOn ? "オン" : "オフ"))
-        .accessibilityAddTraits(.isButton)
-
         if showsLabel {
-            HStack(spacing: LAASpace.s12) {
-                configuration.label
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                switchControl
-            }
-            .accessibilityElement(children: .combine)
+            Toggle(configuration)
+                .toggleStyle(.switch)
+                .tint(LAAColor.filledButton)
         } else {
-            switchControl
+            Toggle(configuration)
+                .toggleStyle(.switch)
+                .tint(LAAColor.filledButton)
+                .labelsHidden()
         }
-    }
-
-    private func dragGesture(trackMidX: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 6, coordinateSpace: .local)
-            .updating($dragTouching) { _, state, _ in state = true }
-            .onChanged { value in
-                guard isEnabled else { return }
-                if dragTargetOn == nil, abs(value.translation.height) > abs(value.translation.width) {
-                    return
-                }
-                let nextOn = value.location.x >= trackMidX
-                if dragTargetOn != nextOn {
-                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
-                        dragTargetOn = nextOn
-                    }
-                }
-            }
-            .onEnded { value in
-                guard isEnabled, let target = dragTargetOn else { return }
-                let finalOn = value.location.x >= trackMidX
-                let resolved = target == finalOn ? target : finalOn
-                dragTargetOn = nil
-                suppressTap = true
-                Task { @MainActor in suppressTap = false }
-                if resolved != configuration.isOn {
-                    LAAGlassMotion.perform(.snappy, reduceMotion: reduceMotion) {
-                        configuration.isOn = resolved
-                    }
-                }
-            }
-    }
-
-    @ViewBuilder
-    private func track(isOn: Bool, width: CGFloat, height: CGFloat) -> some View {
-        let borderColor = contrast == .increased
-            ? LAAColor.text
-            : (isOn ? LAAColor.filledButton : LAAColor.separator)
-        if #available(iOS 26.0, *), !reduceTransparency {
-            // laa-design:allow pill Native Liquid Glass toggle switch track follows OS capsule geometry.
-            Capsule()
-                .fill(isOn ? LAAColor.filledButton.opacity(0.86) : LAAColor.subtleSurface.opacity(0.55))
-                .frame(width: width, height: height)
-                // laa-design:allow pill Native Liquid Glass toggle switch track.
-                .laaInteractiveGlass(in: Capsule(), interactive: isEnabled, tinted: isOn)
-                .overlay(
-                    // laa-design:allow pill Crisp hairline outline keeps track legible across all themes.
-                    Capsule().strokeBorder(borderColor, lineWidth: LAAStroke.rule)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                )
-        } else {
-            // laa-design:allow pill Opaque fallback toggle track for Reduce Transparency.
-            Capsule()
-                .fill(isOn ? LAAColor.filledButton : LAAColor.subtleSurface)
-                .frame(width: width, height: height)
-                .overlay(
-                    // laa-design:allow pill Crisp hairline outline keeps track legible across all themes.
-                    Capsule().strokeBorder(borderColor, lineWidth: LAAStroke.rule)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                )
-        }
-    }
-
-    @ViewBuilder
-    private func thumb(isOn: Bool, width: CGFloat, height: CGFloat, swollen: Bool) -> some View {
-        // laa-design:allow pill Native switch thumb morphs between circle and swollen capsule on press.
-        let shape = Capsule()
-        let borderColor = contrast == .increased
-            ? LAAColor.text
-            : (isOn ? LAAColor.filledButton.opacity(0.22) : LAAColor.separator)
-        let base = shape
-            .fill(isOn ? LAAColor.filledButtonText : LAAColor.surface)
-            .overlay(
-                shape.strokeBorder(borderColor, lineWidth: LAAStroke.rule)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            )
-            .frame(width: width, height: height)
-
-        if #available(iOS 26.0, *), !reduceTransparency, swollen {
-            base.overlay {
-                shape
-                    .fill(.clear)
-                    .glassEffect(Glass.clear.interactive(), in: shape)
-                    .glassEffectTransition(.materialize)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        } else {
-            base
-        }
-    }
-}
-
-private struct LAASwitchPressObserverStyle: ButtonStyle {
-    @Binding var isPressed: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .onChange(of: configuration.isPressed, initial: true) { _, pressed in
-                if isPressed != pressed {
-                    isPressed = pressed
-                }
-            }
     }
 }
 

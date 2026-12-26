@@ -49,10 +49,15 @@ extension XCUIApplication {
         settings.tap()
     }
 
-    // The glass destinations are real buttons; match their AX label, not the
-    // index or value (Work can expose a badge as its value).
+    // The native SwiftUI TabView exposes its destinations as tab-bar buttons;
+    // the Mac sidebar keeps its own buttons with the same labels. Match the AX
+    // label, not the index or value (Work can expose a badge as its value).
     func laaTab(_ title: String) -> XCUIElement {
-        buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        #if targetEnvironment(macCatalyst)
+        return buttons.matching(NSPredicate(format: "label == %@", title)).firstMatch
+        #else
+        return tabBars.buttons[title].firstMatch
+        #endif
     }
 }
 #endif
