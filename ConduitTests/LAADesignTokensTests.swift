@@ -195,8 +195,7 @@ final class LAADesignTokensTests: XCTestCase {
         let gap = LAAWrapRow.capsuleLineSpacing
         XCTAssertEqual(hit, 44, accuracy: 0.001)
         XCTAssertEqual(hit - LAAButtonMetrics.chromeIcon.visual + gap, LAASpace.s8, accuracy: 0.001)
-        let fast = LAAChatFastCapsule(display: .init(speed: .fast, choices: [.normal, .fast], lock: nil),
-                                     identifier: "test.fast") { _ in }
+        let fast = LAAFastCapsuleLabel(on: true).laaControlHitTarget()
         let row = LAAWrapRow(lineSpacing: gap) { fast; fast }
         let renderer = ImageRenderer(content: row.environment(\.dynamicTypeSize, .large))
         renderer.scale = 1

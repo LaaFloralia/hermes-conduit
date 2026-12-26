@@ -1152,10 +1152,16 @@ struct SettingsView: View {
     ]
     }
 
-    static var modelFields: [ProfileSettingField] { [
-        .init(key: "agent.service_tier", label: AppLocalization.string("Fast mode"), help: AppLocalization.string("When Hermes asks the provider for faster priority processing, on models that offer it."), control: .options([], defaultValue: ""), requiresSchema: true),
-        .init(key: "model_context_length", label: AppLocalization.string("Context window"), help: AppLocalization.string("Overrides the main model's context window, in tokens. 0 uses the model's own size."), control: .number(defaultValue: 0), requiresSchema: true),
-    ]
+    static var modelFields: [ProfileSettingField] {
+        let context = ProfileSettingField(key: "model_context_length", label: AppLocalization.string("Context window"), help: AppLocalization.string("Overrides the main model's context window, in tokens. 0 uses the model's own size."), control: .number(defaultValue: 0), requiresSchema: true)
+        #if LAA_BUILD
+        return [context]
+        #else
+        return [
+            .init(key: "agent.service_tier", label: AppLocalization.string("Fast mode"), help: AppLocalization.string("When Hermes asks the provider for faster priority processing, on models that offer it."), control: .options([], defaultValue: ""), requiresSchema: true),
+            context,
+        ]
+        #endif
     }
 
     static var advancedFields: [ProfileSettingField] { advancedSections.flatMap(\.fields) }

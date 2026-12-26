@@ -804,9 +804,14 @@ struct ChatView: View {
 #endif
         .scrollDismissesKeyboard(.interactively)
         .id(transcriptScrollID)
-        // The open chat's pinned replies (#918), over the transcript's top.
+#if LAA_BUILD
+        .modifier(V2ChatTranscriptEdge())
+#endif
+        // Keep the pinned reply and its controls out of the transcript mask.
         .safeAreaInset(edge: .top, spacing: 0) { pinnedReplyBar }
+#if !LAA_BUILD
         .modifier(V2SoftTopScrollEdge(isOn: composerFloats))
+#endif
         .onTapGesture {
             UIApplication.shared.sendAction(
                 #selector(UIResponder.resignFirstResponder),

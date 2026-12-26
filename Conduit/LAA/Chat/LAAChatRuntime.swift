@@ -920,7 +920,7 @@ enum LAAChatRuntimeCopy {
 import UIKit
 import Combine
 
-/// The row under the chat field: + at the start, the model · effort · Fast
+/// The row under the chat field: + at the start, the model · effort
 /// capsules, and Send (or Stop) at the end. When the capsules, with their
 /// whole names, leave no room on one line (owner, 2026-11-14: every model
 /// name in full, nothing cut), they take a line of their own above + and
@@ -1026,8 +1026,6 @@ struct LAAChatModelPickers: View {
     @State private var allowListRevision = 0
     @State private var switching = false
     @State private var writingEffort = false
-    @State private var writingSpeed = false
-    @State private var capability: ModelSpeedCapability?
     @State private var fixed: LAAChatFixedRuntime?
     @State private var pending: Pending?
 
@@ -1084,17 +1082,9 @@ struct LAAChatModelPickers: View {
                                        current: currentChoice, writing: writingEffort)
     }
 
-    /// The Fast capsule: nil for Muse's fixed runtime, else what Hermes reported for this chat.
-    private var fast: LAAChatFastControl.Display? {
-        if fixed != nil { return nil }
-        return LAAChatFastControl.display(
-            speed: shown.speed, capability: capability, sessionID: activeSessionID, connected: connected,
-            writable: appState.laaChatModelOperations?.setSpeed != nil, writing: writingSpeed)
-    }
-
     var body: some View {
-        // Model, effort and Fast wrap as whole capsules inside one single-level
-        // Liquid Glass cluster so Dynamic changes (Fast/effort/model swaps) morph smoothly.
+        // Model and effort wrap as whole capsules inside one single-level
+        // Liquid Glass cluster so Dynamic changes (effort/model swaps) morph smoothly.
         LAAGlassClusterScope(spacing: LAASpace.s8) {
             LAAWrapRow(lineSpacing: LAAWrapRow.capsuleLineSpacing) {
                 if let fixed {
@@ -1132,15 +1122,7 @@ struct LAAChatModelPickers: View {
                         effortMenu
                     }
                 }
-                if let fast {
-                    LAAChatFastCapsule(display: fast, changing: writingSpeed, identifier: "composer.runtime.fast") { changeSpeed($0) }
-                        .modifier(LAAComposerPillGlassMotion(glassID: "composer.runtime.fast",
-                                                              namespace: runtimeClusterGlass,
-                                                              reduceMotion: effectiveReduceMotion,
-                                                              reduceTransparency: effectiveReduceTransparency))
-                }
             }
-            .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: fast != nil)
             .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: display.model ?? "")
             .animation(LAAGlassMotion.spring(.snappy, reduceMotion: effectiveReduceMotion), value: display.effort ?? "")
         }
@@ -1262,12 +1244,12 @@ struct LAAChatModelPickers: View {
 
     @MainActor private func load() async {
         guard fixed == nil, let sessionID = activeSessionID else {
-            phase = .idle; capability = nil; loadedOptions = nil; return
+            phase = .idle; loadedOptions = nil; return
         }
         guard let operations = appState.laaChatModelOperations else {
             // A transport can exist before the chat runtime binds. Do not
             // issue a runtime-only model read, or leave a permanent spinner.
-            phase = connected ? .failed : .idle; capability = nil; loadedOptions = nil; return
+            phase = connected ? .failed : .idle; loadedOptions = nil; return
         }
         phase = .loading
         do {
@@ -1286,7 +1268,6 @@ struct LAAChatModelPickers: View {
             guard !Task.isCancelled, sessionID == appState.activeSessionId else { return }
             LAAChatModelCatalog.recordProviders(result.providers)
             loadedOptions = LoadedOptions(providers: result.providers, model: result.model, provider: result.provider)
-            capability = LAAChatFastControl.capability(result.providers, model: result.model, provider: result.provider)
             phase = .ready(LAAChatModelCatalog.choices(result.providers, visibility: appState.modelVisibility,
                                                        runningModel: result.model, runningProvider: result.provider,
                                                        allowed: LAAChatModelAllowList.current(),
@@ -1341,7 +1322,6 @@ struct LAAChatModelPickers: View {
         appState.laaApplyChatModelReport(sessionID: sessionID, model: report.model, provider: report.provider, effort: nil)
         syncGroupsRuntime(model: report.model, provider: report.provider, effort: nil)
         loadedOptions = LoadedOptions(providers: report.providers, model: report.model, provider: report.provider)
-        capability = LAAChatFastControl.capability(report.providers, model: report.model, provider: report.provider)
         phase = .ready(LAAChatModelCatalog.choices(report.providers, visibility: appState.modelVisibility,
                                                    runningModel: report.model, runningProvider: report.provider,
                                                    allowed: LAAChatModelAllowList.current(),
@@ -1372,24 +1352,6 @@ struct LAAChatModelPickers: View {
                 case .abandoned:
                     break
                 }
-            }
-        }
-    }
-
-    /// Writes the speed for this chat; the capsule changes when Hermes has
-    /// accepted it, and a refusal leaves it as it was and says why.
-    private func changeSpeed(_ speed: ModelSpeed) {
-        guard fixed == nil, !writingSpeed, speed != shown.speed, let sessionID = appState.activeSessionId,
-              let setSpeed = appState.laaChatModelOperations?.setSpeed else { return }
-        writingSpeed = true
-        Task { @MainActor in
-            defer { writingSpeed = false }
-            do {
-                try await setSpeed(sessionID, speed)
-                appState.laaApplyChatSpeed(sessionID: sessionID, speed: speed)
-            } catch {
-                guard appState.activeSessionId == sessionID else { return }
-                notify(HermesChatFailure.failure(error).localizedDescription, symbol: "exclamationmark.triangle")
             }
         }
     }

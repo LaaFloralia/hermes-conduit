@@ -250,7 +250,12 @@ final class LocalLiveTurnRunner {
     func start(turnID: String, text: String) {
         #if LAA_BUILD
         // A reconnect may replay the final transcription with the same ID.
-        guard receivedTurnIDs.insert(turnID).inserted else { return }
+        guard !turnID.isEmpty, receivedTurnIDs.insert(turnID).inserted else {
+            // Never finish an active original when its frame repeats. A new
+            // socket replaying a closed turn still needs a terminal frame.
+            if turn?.id != turnID { onDone?(turnID) }
+            return
+        }
         receipt = LocalLiveReceipt()
         receipt.expect(text)
         #endif
@@ -291,6 +296,7 @@ final class LocalLiveTurnRunner {
         // True barge-in: if Hermes is still generating the superseded spoken reply,
         // abort it right away so the owner's incoming instruction runs immediately.
         if let active = reply, !active.waitsForStart, !active.correcting,
+           !active.sawToolActivity, active.waitingApproval == nil, active.waitingQuestion == nil,
            let interrupt = backend.interrupt {
             reply = nil
             resetSilenceHold()
@@ -362,11 +368,17 @@ final class LocalLiveTurnRunner {
         if let approval = reply?.waitingApproval {
             let choice: String? = VoiceCallDecisionOutcome.isYes(words) ? "once"
                 : VoiceThreadRouting.heldRequestAnswer(words) == .no(change: nil) ? "deny" : nil
-            if let choice, await backend.respondToApproval(approval, choice, reply?.profile) {
-                if reply?.waitingApproval == approval { reply?.waitingApproval = nil }
+            if let choice {
+                let accepted = await backend.respondToApproval(approval, choice, reply?.profile)
+                guard generation == self.generation else { return }
+                if accepted {
+                    if reply?.waitingApproval == approval { reply?.waitingApproval = nil }
+                } else {
+                    // Never reinterpret a failed approval as a new command.
+                    say(Self.approvalLine(approval), to: turnID, generation: generation)
+                }
                 return
             }
-            guard generation == self.generation else { return }
         }
         // The answer to the question the reply is paused on: a choice the
         // words point at sends what its tap sends. A batch reads out its
@@ -399,7 +411,7 @@ final class LocalLiveTurnRunner {
                 // turn), or when the reply is itself still waiting for a turn
                 // that isn't the call's: a correction would go into that turn.
                 if let queue = backend.queue,
-                   running.waitsForStart || running.correctionsThisStep >= Self.correctionsPerStep {
+                   running.waitsForStart || running.sawToolActivity || running.correctionsThisStep >= Self.correctionsPerStep {
                     try await wait(words, behind: running, queue: queue, turnID: turnID, generation: generation)
                     return
                 }

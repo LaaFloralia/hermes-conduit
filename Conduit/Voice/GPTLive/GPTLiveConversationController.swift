@@ -255,6 +255,8 @@ final class GPTLiveConversationController: ObservableObject {
     private let missingConsent: @MainActor () -> LiveVoiceModeName?
     @Published private(set) var transcript: [VoiceConversationTranscriptEntry] = []
     @Published private(set) var isMicrophoneMuted = false { didSet { syncHeadsetMute() } }
+    @Published private(set) var microphoneMode: LiveMicrophoneMode = .handsFree
+    private var inputEnabled: Bool { !isMicrophoneMuted && microphoneMode != .waiting && endRequestedAt == nil }
     /// Whether a call starting now starts with the microphone off: a call
     /// from Hermes the user muted in CallKit before this call was running.
     var startsMuted: () -> Bool = { false }
@@ -460,6 +462,7 @@ final class GPTLiveConversationController: ObservableObject {
         // Cleared before the call goes active so the headset mute starts
         // the call unmuted too. A call from Hermes muted in CallKit while
         // it opened starts muted (startsMuted).
+        microphoneMode = .handsFree
         isMicrophoneMuted = startsMuted()
         // So is the speaker mute.
         isSpeakerMuted = false
@@ -545,6 +548,7 @@ final class GPTLiveConversationController: ObservableObject {
         session.onTransportInterrupted = { [weak self] interrupted in
             guard let self else { return }
             self.isReconnecting = interrupted
+            if interrupted, self.microphoneMode == .held { self.setMicrophoneMode(.waiting) }
             if !interrupted {
                 if let identity = self.callIdentity() {
                     self.session?.appendContext(identity, channel: .commentary, delegationID: nil)
@@ -593,11 +597,23 @@ final class GPTLiveConversationController: ObservableObject {
         phase = .idle
     }
 
+    func setMicrophoneMode(_ mode: LiveMicrophoneMode) {
+        let ready = session?.isReady == true && billing == .subscription && !audioPaused && endRequestedAt == nil
+        #if LAA_BUILD
+        if isReconnecting && mode != .waiting { return }
+        #endif
+        guard microphoneMode.permits(mode, ready: ready, muted: isMicrophoneMuted) else { return }
+        microphoneMode = mode
+        // Gate only the outgoing WebRTC track. Never cancel a response or a delegation.
+        session?.setMicrophoneEnabled(inputEnabled)
+    }
+
     func setMicrophoneMuted(_ muted: Bool) {
         guard muted != isMicrophoneMuted else { return }
+        if muted { microphoneMode = microphoneMode.released }
         isMicrophoneMuted = muted
         guard endRequestedAt == nil else { return }
-        session?.setMicrophoneEnabled(!muted)
+        session?.setMicrophoneEnabled(inputEnabled)
     }
 
     func setSpeakerMuted(_ muted: Bool) {
@@ -708,7 +724,7 @@ final class GPTLiveConversationController: ObservableObject {
             voiceNote = session?.voiceNote
             billing = session?.billing
             startCallLimitIfNeeded()
-            session?.setMicrophoneEnabled(!isMicrophoneMuted && endRequestedAt == nil)
+            session?.setMicrophoneEnabled(inputEnabled)
             session?.setSpeakerEnabled(!isSpeakerMuted)
             // Given with the call when the host takes it there: appended after
             // the call starts, the model answers each piece out loud.
@@ -762,6 +778,7 @@ final class GPTLiveConversationController: ObservableObject {
     private func audioPauseChanged(_ paused: Bool) {
         guard audioPaused != paused else { return }
         audioPaused = paused
+        if paused, microphoneMode == .held { setMicrophoneMode(.waiting) }
         switch phase {
         case .listening, .speaking, .paused:
             phase = paused ? .paused : modelTurnActive ? .speaking : .listening
@@ -928,12 +945,11 @@ final class GPTLiveConversationController: ObservableObject {
     /// Runs a delegation: the model's, or Conduit's own when the model said
     /// it was sending but made none (#945).
     private func takeDelegation(id: String, text: String) {
-        if delegationUserEntries[id] == nil {
-            delegationUserEntries[id] = Set(transcript.filter { $0.speaker == .user }.map(\.id))
-        }
-        if delegationWords[id] == nil {
-            delegationWords[id] = Set(transcript.filter { $0.speaker == .user && !delegatedEntries.contains($0.id) }.map(\.id))
-        }
+        // Reserve before interpreting commands or consuming spoken consent. The
+        // ledger survives transport recovery and is cleared only at call start.
+        guard let call = session, !id.isEmpty, delegationWords[id] == nil else { return }
+        delegationUserEntries[id] = Set(transcript.filter { $0.speaker == .user }.map(\.id))
+        delegationWords[id] = Set(transcript.filter { $0.speaker == .user && !delegatedEntries.contains($0.id) }.map(\.id))
         let parts = delegationRequest(itemText: text)
         // Nothing new from the user, whatever text the model wrote, and
         // not one of the bridge's own commands.
@@ -955,9 +971,8 @@ final class GPTLiveConversationController: ObservableObject {
             if !activeEndPhrases.isEmpty { requestEnd() }
             return
         }
-        let call = session
-        Task { [weak self] in
-            guard let self else { return }
+        Task { [weak self, weak call] in
+            guard let self, let call, self.session === call, self.endRequestedAt == nil else { return }
             let outgoing = await self.bridge.handleDelegation(id: id, request: parts.request, userWords: parts.userWords)
             // Only into the call that asked: a newer call has its own.
             guard self.session === call else { return }
@@ -1459,6 +1474,8 @@ final class GPTLiveConversationController: ObservableObject {
     /// Detaches and closes the current session so none of its callbacks
     /// reach this controller again.
     private func retireSession() {
+        microphoneMode = microphoneMode.released
+        session?.setMicrophoneEnabled(false)
         callLimitTask?.cancel()
         callLimitTask = nil
         clearOpeningHold()

@@ -72,12 +72,9 @@ struct GroupChatView: View {
             if isV2 {
 #if LAA_BUILD
                 VStack(spacing: 0) {
-                    // The transcript starts, and is cut, below the title that
-                    // hangs under the bar, as a chat's is below its heading:
-                    // scrolled beneath it, large lines ("今日") showed through.
-                    transcript
-                        .padding(.top, titleHang)
-                        .clipped()
+                    // The principal item already owns the navigation bar.
+                    // Reserve only the part of the title hanging below it.
+                    transcript.v2ChatHeader { Color.clear.frame(height: titleHang) }
                     bottomBar
                 }
 #else
@@ -283,7 +280,11 @@ struct GroupChatView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+#if LAA_BUILD
+            .modifier(V2ChatTranscriptEdge())
+#else
             .modifier(V2SoftTopScrollEdge(isOn: isV2))
+#endif
             .simultaneousGesture(TapGesture().onEnded {
                 // A tap on the transcript puts the keyboard away.
                 UIApplication.shared.sendAction(
