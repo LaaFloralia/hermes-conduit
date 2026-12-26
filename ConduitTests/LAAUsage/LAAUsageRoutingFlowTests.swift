@@ -152,17 +152,15 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         let nodes = LAAUsageRoutingModel.buildPipeline(items: items, priority: priority, now: now).allNodes
         XCTAssertEqual(nodes.map(\.id), LAAUsageRoutingNodeID.allCases)
         XCTAssertEqual(nodes.map(\.number), ["01", "02", "03", "04"])
-        XCTAssertEqual(nodes.map(\.title), ["Google AI Ultra", "Claude Max", "DS1214", "ChatGPT Pro"])
+        XCTAssertEqual(nodes.map(\.title), ["Google AI Ultra", "Claude Max", "DeepSeek", "ChatGPT Pro"])
+        XCTAssertEqual(nodes.map(\.shortTitle), ["Google AI", "Claude", "DeepSeek", "ChatGPT"])
         XCTAssertEqual(nodes.map(\.role), ["Primary", "Design", "Build", "Review"])
         XCTAssertEqual(nodes.map(\.mark), [.active, .active, .active, .active])
         for node in nodes {
-            if let provider = node.provider {
-                XCTAssertTrue(LAAUsageProviderMark.exists(for: provider), "\(node.title) needs its mark")
-            } else {
-                XCTAssertEqual(node.id, .build)
-            }
+            let provider = try XCTUnwrap(node.provider, "\(node.title) needs its mark")
+            XCTAssertTrue(LAAUsageProviderMark.exists(for: provider), "\(node.title) needs its mark")
             let copy = [node.title, node.shortTitle, node.role, node.receives, node.handsOff, node.note].joined(separator: " ")
-            for banned in ["Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "→"] {
+            for banned in ["DS1214", "Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "→"] {
                 XCTAssertFalse(copy.contains(banned), "\(node.title) must not mention \(banned)")
             }
         }
@@ -223,12 +221,16 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(pipeline.allNodes.map(\.number), ["01", "02", "03", "04"])
         XCTAssertEqual(pipeline.primary.title, "Google AI Ultra")
         XCTAssertEqual(pipeline.design.title, "Claude Max")
-        XCTAssertEqual(pipeline.build.title, "DS1214")
+        XCTAssertEqual(pipeline.build.title, "DeepSeek")
+        XCTAssertEqual(pipeline.build.shortTitle, "DeepSeek")
+        XCTAssertEqual(pipeline.build.provider, "deepseek")
+        XCTAssertEqual(LAAModelFace.face(model: nil, provider: pipeline.build.provider), .deepSeek)
+        XCTAssertEqual(LAAUsageProviderMark.asset(for: try XCTUnwrap(pipeline.build.provider)), "LAADeepSeekMark")
         XCTAssertEqual(pipeline.review.title, "ChatGPT Pro")
         XCTAssertEqual(pipeline.allNodes.filter { $0.id == .primary }.map(\.id), [.primary])
         XCTAssertEqual(pipeline.allNodes.map(\.role), ["Primary", "Design", "Build", "Review"])
 
-        let banned = ["Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra"]
+        let banned = ["DS1214", "Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra"]
         for node in pipeline.allNodes {
             let corpus = [node.title, node.shortTitle, node.role, node.receives, node.handsOff, node.note].joined(separator: " ")
             for token in banned {

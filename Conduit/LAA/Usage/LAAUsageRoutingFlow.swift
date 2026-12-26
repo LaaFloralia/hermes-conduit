@@ -230,8 +230,8 @@ enum LAAUsageRoutingModel {
                 note: "Opus 5.6 のサブエージェント枠。通常のWork親には使わない。"
             ),
             build: LAAUsageRoutingNode(
-                id: .build, title: "DS1214", shortTitle: "DS1214", role: "Build",
-                provider: nil,
+                id: .build, title: "DeepSeek", shortTitle: "DeepSeek", role: "Build",
+                provider: "deepseek",
                 mark: balanceReadiness(LAAUsageCardModel.amount(provider: "opengateway", items: items, now: now)),
                 receives: "定型実装、テスト、コード監査（非機密）",
                 handsOff: "実装差分とテスト結果を04へ提出",
@@ -483,10 +483,16 @@ struct LAAUsageRoutingFlowView: View {
 
     /// The OpenAI blossom artwork carries ~49% padding inside its square viewBox, so at the
     /// shared icon size it reads about half as wide as the Claude and Google marks. Enlarge
-    /// it optically so all four marks balance on the diamond.
+    /// it optically so all four marks balance on the diamond. The DeepSeek whale fills its
+    /// viewBox edge to edge, so it is drawn slightly smaller to read at the same ~20pt as the
+    /// other three marks.
     private func providerMarkSize(_ provider: String) -> CGFloat {
         let base = LAAFlowMetrics.iconSize * scale
-        return provider == "codex" || provider == "codex-plus" ? base * 1.65 : base
+        switch provider {
+        case "codex", "codex-plus": return base * 1.65
+        case "deepseek": return base * 0.84
+        default: return base
+        }
     }
 
     // MARK: Inspector

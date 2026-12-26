@@ -440,7 +440,7 @@ struct LAAUsageView: View {
     private static func roleSubtitle(for provider: String) -> String? {
         switch provider {
         case "claude": "Design"
-        case "opengateway": "ZDR DS1214"
+        case "opengateway": "ZDR DeepSeek"
         case "codex": "Review · Advisory"
         case "muse": "Media"
         default: nil
