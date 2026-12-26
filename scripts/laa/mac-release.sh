@@ -712,6 +712,19 @@ fi
 app="$work/export/LAA.app"
 [ -d "$app" ] || app="$work/export/Hortensia.app"
 [ -d "$app" ] || fail 'export did not produce LAA.app or Hortensia.app'
+verify_exported_app() {
+    local bundle flags
+    /usr/bin/codesign --verify --deep --strict "$app" >/dev/null 2>&1 \
+        || fail 'exported application failed codesign verification'
+    for bundle in "$app" "$app"/Contents/{PlugIns,Extensions}/*.appex; do
+        [ -d "$bundle" ] || continue
+        flags="$(/usr/bin/codesign -d --verbose=4 "$bundle" 2>&1)" \
+            || fail "could not read code signature flags for $(basename "$bundle")"
+        /usr/bin/grep -Eq '^CodeDirectory .*flags=0x[[:xdigit:]]+\(([^, ]+,)*runtime(,[^)]*)?\)' <<<"$flags" \
+            || fail "hardened runtime is missing from $(basename "$bundle")"
+    done
+}
+verify_exported_app
 ditto -c -k --keepParent "$app" "$work/LAA.zip"
 notarize() {
     local input="$1" result="$2" response status submission log submit_status=0
