@@ -53,8 +53,8 @@ test('session options strip Max from Pi allowlist, legacy maxForbidden profiles 
     },
   };
   const piOptions = sessionOptionsFrom(piTable);
-  assert.deepEqual(piOptions.profiles.filter((p) => p.provider === 'pi').map((p) => p.effort), ['low', 'high', 'xhigh']);
-  assert.ok(!piOptions.profiles.some((p) => p.effort === 'max'));
+  assert.deepEqual(piOptions.switchProfiles.filter((p) => p.provider === 'pi').map((p) => p.effort), ['low', 'high', 'xhigh']);
+  assert.ok(!piOptions.switchProfiles.some((p) => p.effort === 'max'));
   assert.ok(!piOptions.chat.models.some((row) => row.efforts.includes('max')));
 
   const legacyTable = {

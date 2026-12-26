@@ -34,10 +34,12 @@ function makeService({ dir, quotaGate }) {
     { id: 'opus-high', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', available: true },
     { id: 'pi-api-hydrogen-high', provider: 'pi-gemini-api', model: 'gemini-4-hydrogen', effort: 'high', available: true },
     { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true },
+    { id: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high', available: true },
     { id: 'pi-api-neon-high', provider: 'pi-gemini-api', model: 'gemini-4-neon', effort: 'high', available: true },
     { id: 'deepseek-flash-high', provider: 'dsh', model: 'deepseek-v4.1-flash', effort: 'high', available: true },
   ];
-  const choices = () => ({ defaultProfile: 'hydrogen-high', profiles, switchProfiles: profiles });
+  const choices = () => ({ defaultProfile: 'neon-high', profiles, switchProfiles: profiles });
+  choices.registry = () => ({ availability: { piGoogle: { enabled: true } }, dispatch: { googleRoute: { parent: 'pi-google', mandatoryAllRoutes: true } } });
   const service = createSessionService({
     sessionStore,
     adapter,
@@ -240,7 +242,7 @@ test('createSessionService blocks before adapter.create and persists 0 records o
   await assert.rejects(
     () => service.createSession({
       deviceId: 'dev-1',
-      body: { requestId: 'req-block-1', profile: 'hydrogen-high', prompt: 'hello' },
+      body: { requestId: 'req-block-1', profile: 'neon-high', prompt: 'hello' },
     }),
     (err) => err.status === 409 && err.code === 'quota_exhausted',
   );
@@ -262,39 +264,39 @@ test('createSessionService substitutes profile pre-flight, records quotaSubstitu
     dir,
     quotaGate: ({ profile }) => ({
       decision: 'substitute',
-      profile: 'hydrogen-high',
+      profile: 'pi-neon-high',
       requestedProfile: profile,
-      reason: '3p_exhausted',
-      detail: '3p weekly exhausted',
-      resetsAt: '2026-12-06T00:04:42Z',
+      reason: 'google_route_pi_primary',
+      detail: 'same Neon seat on Pi Google',
+      resetsAt: null,
       substitution: {
         requestedProfile: profile,
-        resolvedProfile: 'hydrogen-high',
-        provider: 'antigravity',
-        model: 'gemini-4-hydrogen',
+        resolvedProfile: 'pi-neon-high',
+        provider: 'pi-google',
+        model: 'gemini-4-neon',
         effort: 'high',
-        reason: '3p_exhausted',
-        detail: '3p weekly exhausted',
-        resetsAt: '2026-12-06T00:04:42Z',
+        reason: 'google_route_pi_primary',
+        detail: 'same Neon seat on Pi Google',
+        resetsAt: null,
       },
     }),
   });
 
   const first = await service.createSession({
     deviceId: 'dev-1',
-    body: { requestId: 'req-sub-1', profile: 'agy-opus-high', prompt: 'do work' },
+    body: { requestId: 'req-sub-1', profile: 'neon-high', prompt: 'do work' },
   });
   assert.equal(first.created, true);
-  assert.equal(first.session.profile, 'hydrogen-high');
-  assert.equal(first.session.quotaSubstitution.requestedProfile, 'agy-opus-high');
-  assert.equal(first.session.quotaSubstitution.resolvedProfile, 'hydrogen-high');
+  assert.equal(first.session.profile, 'pi-neon-high');
+  assert.equal(first.session.quotaSubstitution.requestedProfile, 'neon-high');
+  assert.equal(first.session.quotaSubstitution.resolvedProfile, 'pi-neon-high');
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].profile, 'hydrogen-high');
+  assert.equal(calls[0].profile, 'pi-neon-high');
 
   // Idempotent retry with the same requestId and original requested profile succeeds.
   const retry = await service.createSession({
     deviceId: 'dev-1',
-    body: { requestId: 'req-sub-1', profile: 'agy-opus-high', prompt: 'do work' },
+    body: { requestId: 'req-sub-1', profile: 'neon-high', prompt: 'do work' },
   });
   assert.equal(retry.created, false);
   assert.equal(retry.session.id, first.session.id);
@@ -341,20 +343,20 @@ test('agy-opus cascade: AGY 3p closed substitutes Claude subscription Opus at ma
       reason: 'agy_3p_marks_wait', detail: '3p closed', resetsAt: '2026-12-06T00:04:42Z' },
   }) });
   await assert.rejects(
-    blockedService.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-blocked', profile: 'agy-opus-medium', prompt: 'light task' } }),
+    blockedService.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-blocked', profile: 'neon-high', prompt: 'light task' } }),
     { status: 409, code: 'quota_exhausted' },
   );
 
   const { service, calls } = makeService({ dir, quotaGate: ({ profile }) => ({
-    decision: 'substitute', profile: 'neon-high', requestedProfile: profile, reason: 'opus_retired', detail: 'opus retired -> neon-high',
+    decision: 'substitute', profile: 'pi-neon-high', requestedProfile: profile, reason: 'google_route_pi_primary', detail: 'same Neon seat on Pi Google',
     resetsAt: null,
-    substitution: { requestedProfile: profile, resolvedProfile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high',
-      reason: 'opus_retired', detail: 'opus retired -> neon-high', resetsAt: null },
+    substitution: { requestedProfile: profile, resolvedProfile: 'pi-neon-high', provider: 'pi-google', model: 'gemini-4-neon', effort: 'high',
+      reason: 'google_route_pi_primary', detail: 'same Neon seat on Pi Google', resetsAt: null },
   }) });
-  const created = await service.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-1', profile: 'agy-opus-medium', prompt: 'light task' } });
-  assert.equal(created.session.profile, 'neon-high');
-  assert.equal(created.session.quotaSubstitution.requestedProfile, 'agy-opus-medium');
-  assert.equal(calls[0].profile, 'neon-high');
+  const created = await service.createSession({ deviceId: 'dev-1', body: { requestId: 'req-opus-1', profile: 'neon-high', prompt: 'light task' } });
+  assert.equal(created.session.profile, 'pi-neon-high');
+  assert.equal(created.session.quotaSubstitution.requestedProfile, 'neon-high');
+  assert.equal(calls[0].profile, 'pi-neon-high');
 });
 
 test('adapter maps quota_exhausted and quota_blocked to 409 retryable quota_exhausted', () => {
@@ -398,8 +400,11 @@ test('checkQuotaGate passes --preview when requested and createSessionService us
     { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true },
     { id: 'pi-deepseek-flash-fast-high', provider: 'pi-opencode-go', model: 'deepseek-v4.1-flash-fast', effort: 'high', available: true, manual: true, nonConfidential: true },
     { id: 'pi-muse-ember-1.1-go-high', provider: 'pi-opencode-go', model: 'muse-ember-1.1', effort: 'high', available: true, manual: true, nonConfidential: true },
-    { id: 'pi-deepseek-1214-abliterated-high', provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high', available: true, manual: true, nonConfidential: true, uncensored: true },
+    { id: 'pi-deepseek-1214-abliterated-fast-high', provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated-fast', effort: 'high', available: true, manual: true, nonConfidential: true, uncensored: true, gate: false },
+    { id: 'preset-uncensored-abliterated', provider: 'pi-refuseless', model: 'preset:uncensored-abliterated', effort: 'high', available: true, preset: true, presetId: 'preset-uncensored-abliterated', presetParentProfile: 'pi-deepseek-1214-abliterated-fast-high', manual: true, nonConfidential: true, uncensored: true },
   ];
+  const choices = () => ({ defaultProfile: 'neon-high', profiles, switchProfiles: profiles });
+  choices.registry = () => ({ orchestratorPresets: [{ id: 'preset-uncensored-abliterated', label: 'DS1214 Abliterated Fast', harnessId: 'pi', parentProfile: 'pi-deepseek-1214-abliterated-fast-high', manual: true, nonConfidential: true, uncensored: true }] });
   const service = createSessionService({
     sessionStore,
     adapter: {
@@ -407,7 +412,7 @@ test('checkQuotaGate passes --preview when requested and createSessionService us
       async create(req) { return { sessionId: `work-${req.profile}`, requested: { profile: req.profile } }; },
       async status() { return { phase: 'running' }; },
     },
-    choices: () => ({ defaultProfile: 'neon-high', profiles, switchProfiles: profiles }),
+    choices,
     findWorkspace: async () => ({ path: dir }),
     quotaGate: (req) => {
       gateCalls.push(req);
@@ -415,10 +420,17 @@ test('checkQuotaGate passes --preview when requested and createSessionService us
     },
     log: () => {},
   });
-  for (const profile of ['pi-deepseek-flash-fast-high', 'pi-muse-ember-1.1-go-high', 'pi-deepseek-1214-abliterated-high']) {
+  // pi-opencode-go manual routes are no longer valid Work parents; exercise the
+  // owner-manual preview path through an advisor launch, and the public preset as a parent.
+  for (const [profile, launchRole] of [
+    ['pi-deepseek-flash-fast-high', 'advisor'],
+    ['pi-muse-ember-1.1-go-high', 'advisor'],
+    ['preset-uncensored-abliterated', null],
+  ]) {
     const created = await service.createSession({
       deviceId: 'dev-1',
       owner: true,
+      ...(launchRole ? { launchRole } : {}),
       body: { requestId: `req-${profile}`, profile, prompt: 'hello' },
     });
     assert.equal(created.created, true, profile);
