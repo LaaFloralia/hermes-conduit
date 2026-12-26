@@ -2,8 +2,7 @@
 import LAAKit
 import SwiftUI
 
-/// Screens that hid the system tab bar (a conversation's composer, detail pages, an opening chat) hide the
-/// glass bar the same way: each one registers while it is on screen, under the tab it lives in. TabView does
+/// Each detail registers under the tab it lives in. TabView does
 /// not always run onDisappear when its tab is left (BUS-360: a Work detail kept the bar hidden in the other
 /// tabs), so a hider only hides the bar while its own tab is selected. A hider outside any tab (scope nil)
 /// hides it everywhere.
@@ -37,7 +36,9 @@ private struct LAATabBarHider: ViewModifier {
 }
 
 extension EnvironmentValues {
-    /// True while the app icon's settings card is open over this screen (iPhone shell).
+    /// Supplied only by the native tab shell, never the Catalyst sidebar.
+    @Entry var laaProfileSheet: Binding<Bool>? = nil
+    /// True while the profile sheet covers the tab's controls.
     @Entry var laaBehindSettingsCard = false
     /// The bottom tab this screen lives in (set on each tab root of the iPhone shell); nil outside the tabs.
     @Entry var laaTabBarScope: LAATab? = nil
@@ -55,10 +56,81 @@ extension View {
 }
 
 extension View {
-    /// Hides the bottom bar while this screen is shown (the LAA build's replacement for
-    /// `.toolbar(.hidden, for: .tabBar)`, which it still sets for the system bar's state).
+    /// Only pushed or covering screens hide the system bar.
     func laaHidesTabBar() -> some View {
         toolbar(.hidden, for: .tabBar).modifier(LAATabBarHider())
+    }
+}
+
+private struct LAAProfilePortrait: View {
+    let size: CGFloat
+    private let profile = LAAOwnerProfileStore.shared
+
+    var body: some View {
+        Group {
+            if let avatar = profile.avatarImage {
+                avatar.resizable().scaledToFill()
+            } else {
+                Text(verbatim: profile.initial).font(.headline).foregroundStyle(LAAColor.text)
+            }
+        }
+        .frame(width: size, height: size)
+        .background(LAAColor.subtleSurface)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
+    }
+}
+
+struct LAAProfileButton: View {
+    @Environment(\.laaProfileSheet) private var sheet
+
+    var body: some View {
+        if let sheet {
+            Button { sheet.wrappedValue = true } label: {
+                LAAProfilePortrait(size: LAAButtonMetrics.chromeIcon.visual)
+                    .frame(width: LAAButtonMetrics.chromeSurfaceHit, height: LAAButtonMetrics.chromeSurfaceHit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: LAAAppIdentity.owner().settingsAccessibilityLabel()))
+            .accessibilityIdentifier("laa.tabbar.app")
+        }
+    }
+}
+
+/// The native sheet provides dismissal, focus isolation and glass. Settings
+/// stays pinned even if the other rows need to scroll at large text sizes.
+struct LAAProfileSheet: View {
+    let openSettings: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: LAASpace.s8) {
+            HStack {
+                HStack(spacing: LAASpace.s12) {
+                    LAAProfilePortrait(size: LAATabBarToken.Card.headerIcon)
+                    LAAOwnerHeader(name: LAAOwnerProfileStore.shared.displayName)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("laa.tabbar.card.header")
+                Spacer(minLength: 0)
+                LAACloseButton { dismiss() }.accessibilityIdentifier("laa.tabbar.close")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    LAAAppSettingsCard(openSettings: openSettings, showsSettingsEntry: false)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            LAASettingsCardDivider()
+            LAASettingsCardEntry(action: openSettings)
+        }
+        .padding(.horizontal, LAASpacing.horizontal)
+        .padding(.top, LAASpace.s24)
+        .padding(.bottom, LAASpace.s8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("laa.tabbar.card")
     }
 }
 

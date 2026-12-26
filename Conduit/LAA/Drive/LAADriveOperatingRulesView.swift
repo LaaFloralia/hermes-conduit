@@ -11,7 +11,6 @@ struct LAADriveOperatingRulesView: View {
 
     @EnvironmentObject private var bridge: LAABridgeSession
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.laaTabBarVisible) private var tabBarVisible
     let surface: Surface
     var account: LAADriveAccountID = .workspace
     var onBack: (() -> Void)? = nil
@@ -56,7 +55,6 @@ struct LAADriveOperatingRulesView: View {
                 .background(LAAColor.surface)
             }
         }
-        .laaTabBarClearance(tabBarVisible)
         .task(id: "\(bridge.revision):\(account.rawValue):\(attempt)") {
             markdown = nil; failed = false; missing = false
             do {

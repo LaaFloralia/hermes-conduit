@@ -482,10 +482,14 @@ struct GlassTabBarTests {
     @Test func canonicalThemeRowSwatchBudgetFitsCompactCardAndPopover() {
         let totalSwatchWidth = Double(LAAThemeSets.all.count) * LAASettingsCardThemeRow.swatchHitWidth
         #expect(LAAThemeSets.all.count == 5)
-        #expect(totalSwatchWidth == 140)
-        // Must leave room for icon + "Theme" label inside both 320 pt Mac popover and 375 pt iPhone card.
+        #expect(LAASettingsCardThemeRow.swatchHitWidth == LAAPlatform.current.controlHitArea)
         let cardInnerWidth = 320.0 - 2 * LAATabBarToken.Card.padding
+        #expect(totalSwatchWidth <= cardInnerWidth)
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        #expect(totalSwatchWidth >= 220)
+        #elseif os(macOS) || targetEnvironment(macCatalyst)
         #expect(cardInnerWidth - totalSwatchWidth >= 140)
+        #endif
     }
 
     @MainActor @Test func canonicalThemeRowBindsThemeStoreAndNormalizesIDs() {

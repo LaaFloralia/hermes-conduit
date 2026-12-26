@@ -123,7 +123,6 @@ struct LAATodayView: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
-    @Environment(\.laaTabBarVisible) private var tabBarVisible
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.laaMacModalPresented) private var parentMacModalPresented
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
@@ -473,7 +472,6 @@ struct LAATodayView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if abs(phoneContainerWidth - width) > 0.5 { phoneContainerWidth = width }
         }
-        .laaTabBarClearance(tabBarVisible)
     }
 
     private var phoneScheduleContent: some View {

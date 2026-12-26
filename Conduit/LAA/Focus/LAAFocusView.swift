@@ -16,7 +16,6 @@ struct LAAFocusView: View {
     @Environment(\.laaDesktop) private var laaDesktop
     @Environment(\.laaWindowOnScreen) private var windowOnScreen
     @Environment(\.laaTabActive) private var tabActive
-    @Environment(\.laaTabBarVisible) private var tabBarVisible
     @Environment(\.laaBehindSettingsCard) private var behindSettingsCard
     @Environment(\.laaMacModalPresented) private var parentMacModalPresented
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -225,7 +224,6 @@ struct LAAFocusView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .laaTabBarClearance(tabBarVisible)
     }
 
     // MARK: - Mac Desktop Layout

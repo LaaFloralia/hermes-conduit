@@ -50,8 +50,7 @@ extension View {
     }
 }
 
-/// Where Settings is entered. On the iPhone the app icon in the glass tab bar opens the settings card, whose
-/// last row is Settings, so no tab draws a gear (2026-11-26). The Mac keeps its sidebar entry and ⌘,.
+/// The iPhone profile button opens the settings sheet. The Mac keeps its sidebar entry and ⌘,.
 enum LAASettingsEntry {
     static var showsToolbarGear: Bool {
         #if targetEnvironment(macCatalyst)
@@ -63,7 +62,7 @@ enum LAASettingsEntry {
 }
 
 /// Hosted Mac columns use the sidebar Settings entry and ⌘,. The iPhone
-/// uses its glass tab bar profile card rather than a tab-header gear.
+/// uses the owner's profile instead of a gear.
 struct LAASettingsButton: View {
     @Environment(\.laaDesktop) private var laaDesktop
     let action: () -> Void

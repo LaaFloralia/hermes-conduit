@@ -25,6 +25,7 @@ struct LAAAppShell: View {
     @State private var showWeatherSheet = false
     @State private var showNotesUnavailable = false
     @State private var settingsCardOpen = false
+    @State private var openSettingsAfterDismiss = false
     @ObservedObject private var tabBarVisibility = LAATabBarVisibility.shared
     @AppStorage(LAAWatchAmbientSource.decisionCountKey) private var decisionCount = 0
     @State private var chatsPath: [V2Route] = []
@@ -419,16 +420,38 @@ struct LAAAppShell: View {
         #endif
     }
 
-    /// The tabs keep TabView's resident roots and selection; the system bar is hidden and the LAA glass bar
-    /// (two capsules: tabs and the app icon that opens the settings card) takes its place (2026-11-26).
-    private var normalBar: some View {
-        TabView(selection: $selectedTab) {
-            chatsTab
-                .environment(\.laaTabBarScope, .chats)
-                .environment(\.laaTabActive, selectedTab == .chats)
-                .toolbar(.hidden, for: .tabBar)
-                .tag(LAATab.chats)
-            ForEach(LAATab.destinations.filter { $0 != .chats }) { tab in
+    /// Keep selection, stacks, safe-area insets and continuous touch tracking
+    /// on the same native bar. No overlay or gesture sits over the tabs.
+    @ViewBuilder private var nativeTabs: some View {
+        if #available(iOS 18, *) {
+            TabView(selection: $selectedTab) {
+                ForEach(LAATab.destinations) { tab in
+                    Tab(value: tab) { root(tab) } label: { tabLabel(tab) }
+                        .badge(tab == .work ? decisionCount : 0)
+                }
+            }
+            .tabViewStyle(.tabBarOnly)
+        } else {
+            TabView(selection: $selectedTab) {
+                ForEach(LAATab.destinations) { tab in
+                    root(tab)
+                        .tabItem { tabLabel(tab) }
+                        .badge(tab == .work ? decisionCount : 0)
+                        .tag(tab)
+                }
+            }
+        }
+    }
+
+    private func tabLabel(_ tab: LAATab) -> some View {
+        Label { Text(verbatim: tab.title) } icon: { Image(systemName: tab.symbol) }
+    }
+
+    private func root(_ tab: LAATab) -> some View {
+        Group {
+            if tab == .chats {
+                chatsTab.environment(\.laaTabActive, selectedTab == .chats)
+            } else {
                 LAANonChatTab(tab: tab, isActive: selectedTab == tab,
                               generation: tab == .today ? workLinkRequest.planGeneration
                                   : (tab == .focus ? workLinkRequest.focusGeneration : workLinkRequest.generation),
@@ -437,26 +460,34 @@ struct LAAAppShell: View {
                               usageState: usageState, selectedTab: $selectedTab,
                               onRequestSettings: onRequestSettings)
                     .equatable()
-                    .environment(\.laaTabBarScope, tab)
-                    .modifier(LAATabRoot(barVisible: !barHidden && tab != .studio && tab != .today && tab != .focus))
-                .tag(tab)
             }
         }
-        // While the settings card is open, the screen behind it (including its navigation bar's actions, which
-        // live outside the card's modal scope in UIKit) leaves the accessibility tree; the card and Close stay.
-        .accessibilityHidden(settingsCardOpen)
-        .environment(\.laaBehindSettingsCard, settingsCardOpen)
-        .environment(\.laaTabBarVisible, !barHidden)
-        // Screen-edge swipes are scoped to within-tab sub-tabs and NavigationStack
-        // back navigation; they never switch the bottom tab bar (owner, 2026-12-02).
-        // Kit 0.5.0's bar draws the owner's picture in the right capsule and the card's header
-        // (owner name + Administration) itself; the host supplies only the rows.
-        .laaGlassTabBar(glassTabs, selection: $selectedTab, isExpanded: $settingsCardOpen,
-                              isHidden: barHidden, app: .owner(version: ""), cardMaxHeight: LAABGMRow.cardMaxHeight) {
-            LAAAppSettingsCard(openSettings: { settingsCardOpen = false; onRequestSettings() },
-                               showsSettingsEntry: false)
-            LAASettingsCardDivider()
-            LAASettingsCardEntry(action: onRequestSettings)
+        .environment(\.laaTabBarScope, tab)
+        .toolbar(callCoveringTabs || tabBarVisibility.isHidden(for: tab) ? .hidden : .automatic, for: .tabBar)
+    }
+
+    private var normalBar: some View {
+        nativeTabs
+        .environment(\.laaProfileSheet, callCoveringTabs ? nil : $settingsCardOpen)
+        .onChange(of: callCoveringTabs) { _, covered in
+            if covered {
+                openSettingsAfterDismiss = false
+                settingsCardOpen = false
+            }
+        }
+        .sheet(isPresented: $settingsCardOpen, onDismiss: {
+            guard openSettingsAfterDismiss else { return }
+            openSettingsAfterDismiss = false
+            onRequestSettings()
+        }) {
+            LAAProfileSheet {
+                openSettingsAfterDismiss = true
+                settingsCardOpen = false
+            }
+            .environmentObject(appState)
+            .environmentObject(bridge)
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
         .onChange(of: selectedTab) { _, next in
             settingsCardOpen = false
@@ -467,29 +498,20 @@ struct LAAAppShell: View {
         .scrollIndicators(.hidden)
     }
 
-    private var glassTabs: [LAAGlassTab<LAATab>] {
-        LAATab.destinations.map { tab in
-            LAAGlassTab(tab, title: tab.title, icon: tab.icon, flora: tab.flora, badge: tab == .work ? decisionCount : 0)
-        }
-    }
-
-    /// A call covering the tabs, or a screen of the selected tab that hid the system bar (a conversation, a
-    /// detail page). A hider left behind in another tab never hides the bar here (BUS-360).
-    private var barHidden: Bool { callCoveringTabs || tabBarVisibility.isHidden(for: selectedTab) }
-    @State private var loginSafeBottom: Double = 34
-
     @ViewBuilder
     private var chatsTab: some View {
         if requiresLogin {
-            LoginView(tabBarClearance: barHidden ? 0 : LAAGlassTabBarLayout.contentClearance(safeBottom: loginSafeBottom))
-                // Without a home indicator (iPhone SE) the bar sits higher: size the clearance from this screen.
-                .onGeometryChange(for: Double.self) { $0.safeAreaInsets.bottom } action: { loginSafeBottom = $0 }
+            LoginView()
+                .safeAreaInset(edge: .top) {
+                    LAAProfileButton().frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, LAASpacing.horizontal)
+                }
         } else {
             NavigationStack(path: $chatsPath) {
                 // LAAChatsContent owns the bar (an empty title and the
                 // settings button); a title here would repeat the "Chat"
                 // heading in the body.
-                LAAChatsView(appState: appState, showsGlassTabBar: !barHidden,
+                LAAChatsView(appState: appState,
                              onOpenUsage: { usagePresentation = $0 },
                              onOpenSearch: { searchRouter.present() })
                     .laaInteractivePopEnabled()
@@ -498,7 +520,7 @@ struct LAAAppShell: View {
                         case .conversation:
                             LAAConversationRoute()
                         case .project(let project):
-                            V2ProjectPage(project: project).laaTabBarClearance(!barHidden)
+                            V2ProjectPage(project: project)
                         case .artifacts:
                             V2ArtifactsPage()
                                 .laaHidesTabBar()
@@ -568,14 +590,4 @@ private struct LAANonChatTab: View, Equatable {
     }
 }
 
-/// Each tab root hides the system bar and keeps its last row clear of the glass bar.
-private struct LAATabRoot: ViewModifier {
-    let barVisible: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .toolbar(.hidden, for: .tabBar)
-            .laaTabBarClearance(barVisible)
-    }
-}
 #endif

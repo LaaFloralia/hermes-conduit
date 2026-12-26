@@ -248,7 +248,7 @@ public struct LAASettingsCardModeRow<ID: Hashable>: View {
 /// Canonical five-swatch theme row for the profile settings card (Hortensia reference, BUS-576).
 /// Keeps "Theme" on a single line across iPhone widths and stacks vertically at accessibility text sizes.
 public struct LAASettingsCardThemeRow: View {
-    public nonisolated static let swatchHitWidth: Double = 28
+    public nonisolated static let swatchHitWidth: Double = LAAPlatform.current.controlHitArea
 
     private let selectedID: String
     private let onSelect: (String) -> Void
@@ -278,21 +278,20 @@ public struct LAASettingsCardThemeRow: View {
     private var resolvedSelectedID: String { LAAThemeSets.set(id: selectedID).id }
 
     public var body: some View {
-        Group {
-            if typeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: LAASpace.s4) {
-                    label
-                    swatches
-                }
-                .padding(.vertical, LAASpace.s8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
                 HStack(spacing: LAASpace.s8) {
                     label
                     Spacer(minLength: LAASpace.s8)
                     swatches
                 }
             }
+            VStack(alignment: .leading, spacing: LAASpace.s4) {
+                label
+                swatches
+            }
+            .padding(.vertical, LAASpace.s8)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(minHeight: LAAPlatform.current.canvas.rowMinHeight)
         .accessibilityElement(children: .contain)

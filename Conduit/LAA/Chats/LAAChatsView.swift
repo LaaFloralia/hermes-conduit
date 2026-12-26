@@ -21,7 +21,6 @@ struct LAAChatsView: View {
     var selection: LAAChatsListSelection? = nil
     var modalPresented = false
     var listFocusRequest = 0
-    var showsGlassTabBar = false
     var onOpenUsage: ((LAAUsagePresentation) -> Void)? = nil
     var onOpenSearch: (() -> Void)? = nil
     @ObservedObject private var groupsStore = LAAGroupsStore.shared
@@ -346,7 +345,6 @@ struct LAAChatsView: View {
             Task { await autoRecommend.setEnabled(next, bridge: bridge) }
         })
         .equatable()
-        .laaTabBarClearance(showsGlassTabBar)
         .task(id: "\(bridge.revision)|\(listActive)|\(appState.isConnected)") {
             guard listActive, appState.isConnected else { return }
             await autoRecommend.load(bridge: bridge)

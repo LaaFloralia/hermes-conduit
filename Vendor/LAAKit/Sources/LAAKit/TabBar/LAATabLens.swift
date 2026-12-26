@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The raised lens alone overhangs the 56 pt track. Its native glass and the
-/// optical pass over the actual icons share one continuous presentation rect.
+/// Compatibility highlight for existing kit clients. SwiftUI owns the glass;
+/// never sample or distort the icons. New phone shells use a native TabView.
 struct LAATabLens: ViewModifier, Animatable {
     let item: Double
     nonisolated var center: Double
@@ -33,10 +33,6 @@ struct LAATabLens: ViewModifier, Animatable {
                       height: rest + (raisedHeight - rest) * amount)
     }
 
-    // Xcode compiles the Swift package's Metal resource for app targets.
-    // Command-line SwiftPM and hosts without a metallib retain native glass.
-    private static let hasLibrary = Bundle.module.url(forResource: "default", withExtension: "metallib") != nil
-
     private struct ArrivalCheck: Equatable {
         let serial: Int
         let reached: Bool
@@ -48,10 +44,6 @@ struct LAATabLens: ViewModifier, Animatable {
         } ?? true
         let arrivalCheck = ArrivalCheck(serial: arrivalSerial, reached: reached)
         return content
-            .layerEffect(ShaderLibrary.bundle(.module).laaTabRefraction(
-                .float2(center, LAATabBarToken.height / 2), .float2(size), .float(amount), .color(palette.bg)),
-                maxSampleOffset: CGSize(width: LAASpace.s8, height: LAASpace.s8),
-                isEnabled: amount > 0 && !reduceTransparency && Self.hasLibrary)
             .background(alignment: .leading) {
                 // laa-design:allow pill One native lifted lens, never a second static glass track.
                 let shape = Capsule()

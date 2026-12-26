@@ -129,6 +129,7 @@ enum LAAUsageCardModel {
     /// shows 5h and 7d, then Mythos on the next row; Muse has only its weekly
     /// Free allowance.
     static func windows(provider: String, item: LAAUsageItem?, now: Date) -> [LAAUsageCardWindow] {
+        guard !LAAOnHoldPolicy.isCancelledProvider(provider) else { return [] }
         let usable = item.map { $0.availability == "available" } ?? false
         func window(_ period: LAAWidgetUsageBuilder.Period) -> LAAUsageCardWindow? {
             guard let item, usable else { return nil }
@@ -156,9 +157,6 @@ enum LAAUsageCardModel {
             return [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].map { window($0) ?? unknown($0) }
         }
         if provider == "muse" || provider == "grok-bot" { return [window(.weekly) ?? unknown(.weekly)] }
-        if provider == "opencode-go" {
-            return [window(.fiveHour) ?? unknown(.fiveHour), window(.weekly) ?? unknown(.weekly), monthly(item, now: now)]
-        }
         let present = [LAAWidgetUsageBuilder.Period.fiveHour, .weekly].compactMap(window)
         var rows = present.isEmpty ? [unknown(.fiveHour), unknown(.weekly)] : present
         let isGoogleProvider = provider == LAAWidgetUsageBuilder.googleGroup
@@ -181,17 +179,6 @@ enum LAAUsageCardModel {
             }
         }
         return rows
-    }
-
-    /// OpenCode's monthly window (43 200 minutes).
-    private static func monthly(_ item: LAAUsageItem?, now: Date) -> LAAUsageCardWindow {
-        let unknown = LAAUsageCardWindow(id: "monthly", label: "Monthly", remainingPercent: nil, resetsAt: nil)
-        guard let item, item.availability == "available",
-              let found = item.ordinaryWindows.first(where: { $0.windowMinutes == 43_200 }),
-              let remaining = found.remainingPercent, remaining.isFinite, (0...100).contains(remaining) else { return unknown }
-        let reset = LAAUsageItem.date(found.resetsAt)
-        guard reset.map({ now < $0 }) ?? true else { return unknown }
-        return LAAUsageCardWindow(id: "monthly", label: "Monthly", remainingPercent: remaining, resetsAt: reset)
     }
 
     // MARK: Amount cards

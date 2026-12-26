@@ -35,7 +35,6 @@ struct LAAAssetsView: View {
     @State private var section: LAAStudioHomeView.Section
     @State private var atelier = LAAAtelierSession()
     @ObservedObject private var linkRequest = LAAWorkLinkRequest.shared
-    @Environment(\.laaTabBarVisible) private var tabBarVisible
     private let isActive: Bool
     @State private var showPairing = false
     @State private var selected: LAADriveSelection?
@@ -230,9 +229,6 @@ struct LAAAssetsView: View {
                 deepLinkTrailTask = nil
             }
         }
-        // Keep the bottom glass tab bar visible whenever Drive is active so focusing
-        // the top Drive search bar never hides the bottom navigation bar.
-        .laaTabBarKeepsVisibleDuringKeyboard(isActive && section == .drive)
         .onChange(of: section) { _, _ in
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }

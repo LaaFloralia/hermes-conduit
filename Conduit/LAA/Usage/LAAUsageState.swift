@@ -182,8 +182,9 @@ final class LAAUsageState: ObservableObject {
                     guard !Task.isCancelled, bridge.revision == revision else { return }
                     _ = try await storage.connection(connection)
                 } else if self.usage.value == nil, let cached = result.cached {
-                    self.usage.value = cached
-                    self.usage.fetchedAt = cached.compactMap { LAAUsageItem.date($0.observedAt) }.max()
+                    let visible = cached.filter { !LAAUsageGroup.isCancelled($0) }
+                    self.usage.value = visible.isEmpty ? nil : visible
+                    self.usage.fetchedAt = visible.compactMap { LAAUsageItem.date($0.observedAt) }.max()
                     self.updatedAt = self.usage.fetchedAt
                 }
             }
@@ -295,6 +296,7 @@ final class LAAUsageState: ObservableObject {
             }.map {
                 var retained = $0; retained.retainedReason = "fetch_failed"; return retained
             }
+            items.removeAll { LAAUsageGroup.isCancelled($0) }
             usage.apply(.success(items), at: finished)
             await storage?.saveItems(items)
         case .failure(let error):
@@ -321,7 +323,6 @@ struct LAAUsageGroup: Identifiable {
     /// supply a URL that the app can open.
     var serviceURL: URL? {
         let links = [
-            "provider.opencode-go": "https://opencode.ai/console",
             "provider.claude": "https://claude.ai/settings/usage",
             "provider.opengateway": "https://opengateway.ai/billing",
             "provider.refuseless": "https://refuseless.com/console/billing",
@@ -344,10 +345,16 @@ struct LAAUsageGroup: Identifiable {
         }
     }
 
+    static func isCancelled(_ item: LAAUsageItem) -> Bool {
+        let parts = item.id.split(separator: ".", maxSplits: 2)
+        guard parts.count > 1, parts[0] == "provider" || parts[0] == "profile" else { return false }
+        return LAAOnHoldPolicy.isCancelledProvider(String(parts[1]))
+    }
+
     static func groups(_ items: [LAAUsageItem]) -> [LAAUsageGroup] {
         var result: [LAAUsageGroup] = []
         var indexes: [String: Int] = [:]
-        for item in items {
+        for item in items where !isCancelled(item) {
             let parts = item.id.split(separator: ".")
             // Only group a service when the Bridge explicitly gives its identity.
             let key = parts.count >= 3 && (parts[0] == "provider" || parts[0] == "profile")

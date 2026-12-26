@@ -548,10 +548,11 @@ final class LAAUsageV2ModelTests: XCTestCase {
         // The widget's AI Ultra rows read the same account as the card's top.
         let widget = LAAWidgetUsageBuilder.make(items: items, receivedAt: now).meters
         XCTAssertEqual(widget.first { $0.id == "provider.google-ai-pro.quota.weekly" }?.remainingPercent, 88)
-        // OpenCode: 5h, 7d and Monthly, unknown when not reported.
-        let openCode = LAAUsageCardModel.windows(provider: "opencode-go", item: LAAUsageCardModel.item("opencode-go", in: items), now: now)
-        XCTAssertEqual(openCode.map(\.label), ["5h", "7d", "Monthly"])
-        XCTAssertEqual(openCode.map(\.remainingPercent), [nil, 72, nil])
+        // A cancelled provider in an old snapshot must not create a card or a group.
+        let old = try XCTUnwrap(LAAUsageCardModel.item("opencode-go", in: items))
+        XCTAssertTrue(LAAUsageGroup.groups([old]).isEmpty)
+        XCTAssertTrue(LAAUsageCardModel.windows(provider: "opencode-go", item: old, now: now).isEmpty)
+        XCTAssertTrue(LAAUsageCardModel.windows(provider: "deepinfra", item: nil, now: now).isEmpty)
     }
 
     func testGoogleThirdPartyWindowsDecodeOnUltraAndProAndRejectMalformedOrForeign() throws {

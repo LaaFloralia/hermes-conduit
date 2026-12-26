@@ -174,6 +174,7 @@ final class LAATodayPaymentsTests: XCTestCase {
         let items = [
             makePayment(id: "contract:devin", name: "Devin Pro", source: .ledger, billingYen: 3100, billingDay: 27),
             makePayment(id: "contract:opencode-free", name: "OpenCode Go", source: .ledger, billingYen: 1550, billingDay: 26),
+            makePayment(id: "pay_old", name: "DeepInfra", source: .personal, billingYen: 1200, billingDay: 15),
             makePayment(id: "pay_framer", name: "Framer F1", source: .personal, billingYen: 3000, billingDay: 15),
             makePayment(id: "contract:claude-subscription", name: "Claude（Ultra）", source: .ledger, billingYen: 34100, billingDay: 10, iconKey: "claude"),
         ]
@@ -184,8 +185,8 @@ final class LAATodayPaymentsTests: XCTestCase {
             month: 12,
             today: jstDate(2026, 12, 5)
         )
-        XCTAssertEqual(summary.itemCount, 2)
-        XCTAssertEqual(Set(summary.occurrences.map(\.payment.id)), ["contract:claude-subscription", "contract:opencode-free"])
+        XCTAssertEqual(summary.itemCount, 1)
+        XCTAssertEqual(Set(summary.occurrences.map(\.payment.id)), ["contract:claude-subscription"])
     }
 
     func testPatchPayloadExplicitNullsOpenCodeGlyphAndYenFormatting() throws {
@@ -204,12 +205,9 @@ final class LAATodayPaymentsTests: XCTestCase {
         XCTAssertTrue(json["billingDay"] is NSNull)
         XCTAssertTrue(json["billingMonth"] is NSNull)
 
-        // OpenCode Go maps to terminal symbol with accent tint without violating selectable asset invariants.
-        let openCode = LAAPaymentGlyph.descriptor(for: "opencode", name: "OpenCode Go")
-        XCTAssertEqual(openCode.iconKey, "opencode")
-        XCTAssertEqual(openCode.symbol, "terminal.fill")
-        XCTAssertTrue(openCode.usesAccent)
-        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "creditcard", name: "OpenCode Go").iconKey, "opencode")
+        // Retired entries fall back to the generic payment glyph.
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "opencode", name: "OpenCode Go").iconKey, "creditcard")
+        XCTAssertEqual(LAAPaymentGlyph.descriptor(for: "creditcard", name: "OpenCode Go").iconKey, "creditcard")
 
         // Fast integer yen formatter edge cases.
         XCTAssertEqual(LAATodayPaymentsEngine.formatYen(0), "¥0")

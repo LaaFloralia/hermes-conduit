@@ -576,7 +576,6 @@ struct LAADriveBrowserView: View {
             focus: $searchFocused,
             showsDismissWhenFocused: true
         )
-        .laaTabBarKeepsVisibleDuringKeyboard(searchFocused)
         .modifier(LAADriveDesktopSearchKeysModifier(
             enabled: desktop,
             onEscape: {
