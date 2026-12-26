@@ -46,6 +46,11 @@ struct LAAStaffVoiceSettingsView: View {
     @State private var saving = false
     @State private var requestID = UUID()
     @State private var refresh = 0
+    @AppStorage(LAAStaffGPTLiveVoice.defaultsKey) private var storedGPTLiveVoice = LAAStaffGPTLiveVoice.defaultVoice
+
+    private var gptLiveVoice: String {
+        LAAStaffGPTLiveVoice.resolved(storedGPTLiveVoice)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x3) {
@@ -76,6 +81,18 @@ struct LAAStaffVoiceSettingsView: View {
                 Text(verbatim: modeIssue).laaTextStyle(.secondary).foregroundStyle(LAAColor.attention)
                     .accessibilityIdentifier("laa.staffCall.mode.issue")
             }
+            LAAListDivider()
+            Text(verbatim: "GPT Live 音声（サブスク）").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
+            ConduitMenuPicker(
+                value: gptLiveVoice,
+                choices: GPTLiveVoice.all.map { (id: $0.name, title: $0.label) },
+                onSelect: { chosen in storedGPTLiveVoice = LAAStaffGPTLiveVoice.resolved(chosen) }
+            ) {
+                Text(verbatim: "GPT Live 音声").laaTextStyle(.body)
+            }
+            .accessibilityIdentifier("laa.staffCall.gpt.voice")
+            Text(verbatim: "初期設定はJuniperです。変更は次のGPT Live通話から全社員に適用されます。")
+                .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             LAAListDivider()
             Text(verbatim: "Local Live 音声設定（ASR + TTS）").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
             if let issue {
@@ -156,7 +173,7 @@ struct LAAStaffVoiceSettingsView: View {
             } catch {
                 guard !Task.isCancelled, id == requestID, bridge.revision == revision else { return }
                 switch error as? LAABridgeError {
-                case .conflict: modeIssue = "GPT Live（API）は現在利用できません。Macの設定を確認してください。"
+                case .conflict: modeIssue = "通話モードを変更できませんでした。Macの設定を確認してください。"
                 case .unauthorized, .revoked, .forbidden: modeIssue = "接続と権限を確認してください。"
                 default: modeIssue = "通話モードの切替を確認できません。更新して確認してください。"
                 }
@@ -243,8 +260,6 @@ struct LAAStaffCallModeView: View {
     let config: LAAStaffCallEngineConfig
     let choose: (LAAStaffCallEngineName) -> Void
 
-    private var gptLiveAvailable: Bool { config.isEnabled(.gptLiveAPI) }
-
     var body: some View {
         VStack(alignment: .leading, spacing: LAASpacing.x2) {
             Text(verbatim: "通話モード").laaTextStyle(.body)
@@ -256,9 +271,9 @@ struct LAAStaffCallModeView: View {
             )
             modeRow(
                 mode: .gptLiveAPI,
-                title: "GPT Live 1.2（サブスク優先・API従量課金）",
-                detail: gptLiveAvailable ? config.gptLiveAPIModel : (config.offReason(.gptLiveAPI) ?? "利用不可"),
-                available: gptLiveAvailable
+                title: "GPT Live 1.2",
+                detail: "ChatGPTサブスク専用",
+                available: true
             )
         }
     }

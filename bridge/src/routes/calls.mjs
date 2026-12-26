@@ -6,13 +6,12 @@
 //   gemini_live  Gemini Live over WebSocket. The key stays on the Hermes host,
 //                which mints a single-use ephemeral token per connection; the
 //                apps never hold it. Off until the contract and the key exist.
-//   gpt_live_api GPT Live 1.2 on the OpenAI API key (billed per minute). Chosen
-//                only by the owner's explicit `mode` (PUT /v1/calls/engine from
-//                the staff phone settings); local_live stays the default. The
-//                Bridge exchanges the WebRTC offer itself: the key is injected by
-//                1Password into a one-shot child (scripts/gpt-live-api-exchange.py)
-//                and never enters the Bridge, the dashboard or Hermes' env, so no
-//                other OpenAI-billed path (TTS/STT autodetect) can start.
+//   gpt_live_api Legacy wire name for selecting the ChatGPT subscription.
+//                Chosen only by the owner's explicit `mode` (PUT /v1/calls/engine
+//                from the staff phone settings); local_live stays the default.
+//                Selecting it needs no OpenAI API key reference. Paid GPT Live
+//                API session exchanges are disabled and fail closed before any
+//                secret reference or network call.
 //
 // This route returns configuration only. It never reads a secret: the key
 // check looks for the *reference line* in the Hermes host's env template
@@ -97,6 +96,7 @@ const OPENAI_KEY_REFERENCE_MISSING = Object.freeze({
   reason: 'gpt_live_api is switched on, but the OpenAI API env template has no OPENAI_API_KEY reference',
   reasonJa: 'GPT Live（API）は有効ですが、OpenAI APIキーの参照が見つかりません',
 });
+const PAID_GPT_LIVE_DISABLED_REASON = 'GPT Live（API）の有料通話は無効です';
 const SWITCHED_OFF = Object.freeze({
   code: 'switched_off',
   reason: 'switched off in the staff call engine file',
@@ -151,9 +151,9 @@ export function resolveCallEngines(
   else if (!openaiKeyReference) engines.gpt_live_api = { enabled: false, ...OPENAI_KEY_REFERENCE_MISSING, model: apiModel };
   else engines.gpt_live_api = { enabled: true, model: apiModel };
   const mode = CALL_MODES.includes(stated.mode) ? stated.mode : DEFAULT_CALL_MODE;
-  // A selected but unavailable API mode is not silently replaced by Local Live:
-  // the API engine still leads the order and `engine` reads null for it, so the
-  // app fails the call with the reason instead of switching paths.
+  // A selected gpt_live_api mode is never silently replaced by Local Live:
+  // the legacy mode still leads the order, and `engine` reads null while the
+  // paid API engine is unavailable. Subscription selection is carried by `mode`.
   const ordered = mode === 'gpt_live_api' ? ['gpt_live_api', ...order] : order;
   const engine = mode === 'gpt_live_api'
     ? (engines.gpt_live_api.enabled ? 'gpt_live_api' : null)
@@ -225,7 +225,9 @@ export function callEngineRoutes({
 } = {}) {
   // A lab lane reads only inside its own root, never the owner's live files.
   const inLane = (path, name, edge) => (lane ? lanePath(lane.root, path || join(lane.root, name), edge) : path);
-  // A lab lane never reaches 1Password or OpenAI unless a test injects a stand-in.
+  // Paid exchanges are disabled, but keep the injectable seam so tests can
+  // prove the exchange is never reached. A lab lane never reaches 1Password or
+  // OpenAI unless a test injects a stand-in.
   const exchangeOnce = exchange ?? (lane
     ? async () => ({ ok: false, answered: false, code: 'lane_refused', message: 'Lab lanes never start a billed GPT Live call.' })
     : runGptLiveApiExchange);
@@ -292,12 +294,9 @@ export function callEngineRoutes({
     const settings = gptLiveApiSettings(config);
     const state = resolved.engines.gpt_live_api;
     const used = await usage();
-    const status = { auth: 'api', model: settings.model, voice: settings.voice, enabled: state.enabled,
-      selected: resolved.mode === 'gpt_live_api', daily_limit: settings.dailyCalls, used_today: used.calls };
-    if (!state.enabled) return { ...status, available: false, reason: state.reasonJa ?? state.reason };
-    if (resolved.mode !== 'gpt_live_api') return { ...status, available: false, reason: '社員電話の設定でGPT Live（API）が選ばれていません' };
-    if (used.calls >= settings.dailyCalls) return { ...status, available: false, reason: `本日のGPT Live（API）通話上限（${settings.dailyCalls}回）に達しました` };
-    return { ...status, available: true, reason: null };
+    return { auth: 'api', model: settings.model, voice: settings.voice, enabled: state.enabled,
+      selected: resolved.mode === 'gpt_live_api', daily_limit: settings.dailyCalls, used_today: used.calls,
+      available: false, reason: PAID_GPT_LIVE_DISABLED_REASON };
   }
   const profileOf = (req) => {
     const raw = new URL(req.url, 'http://bridge.invalid').searchParams.get('profile');
@@ -315,23 +314,19 @@ export function callEngineRoutes({
       try { body = JSON.parse(rawBody.toString('utf8')); } catch { body = null; }
       if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((k) => k !== 'mode')
           || !CALL_MODES.includes(body.mode)) throw badRequest('payload_invalid', 'Expected {"mode":"local_live"|"gpt_live_api"}');
-      if (body.mode === 'gpt_live_api') {
-        const current = await read();
-        const state = current.engines.gpt_live_api;
-        if (!state.enabled) throw conflict('engine_unavailable', state.reasonJa ?? state.reason ?? 'GPT Live（API）は使えません');
-      }
       await writeMode(body.mode);
       return { status: 200, data: await read() };
     },
   }, {
     // GPTLiveClient-compatible readiness: the subscription path is never used
-    // for staff calls through the Bridge; only `api` can be available.
+    // for staff calls through the Bridge, and paid API exchanges are disabled.
     method: 'GET', path: '/v1/calls/gpt-live/status', auth: true, scope: 'sessions:read',
     async handler({ req }) {
       profileOf(req);
       const api = await apiStatus();
       return { status: 200, data: { ok: true, auth: 'subscription', available: false,
-        reason: 'LAA staff calls use GPT Live on the API key only', model: api.model, voice: api.voice, api } };
+        reason: 'LAA staff calls use the ChatGPT subscription through the Hermes host; paid GPT Live API calls are disabled',
+        model: api.model, voice: api.voice, api } };
     },
   }, {
     method: 'POST', path: '/v1/calls/gpt-live/session', auth: true, scope: 'sessions:write', idempotent: false,
@@ -340,40 +335,15 @@ export function callEngineRoutes({
       const profile = profileOf(req);
       let body;
       try { body = JSON.parse(rawBody.toString('utf8')); } catch { body = null; }
-      const request = cleanSessionRequest(body);
-      const api = await apiStatus();
-      if (!api.available) throw new BridgeError(403, 'gpt_live_api_unavailable', `${api.reason} No other voice path was used.`);
-      const { config } = await readConfig();
-      const settings = gptLiveApiSettings(config);
-      const voice = request.voice ?? settings.voice;
-      let instructions = settings.instructions;
-      if (request.briefing) instructions = instructions ? `${instructions}\n\n${request.briefing}` : request.briefing;
-      if (!request.callOpening && request.greeting == null) {
-        instructions = instructions ? `${instructions}\n\n${GPT_LIVE_WAIT_FOR_USER}` : GPT_LIVE_WAIT_FOR_USER;
-      }
-      const session = { model: settings.model, instructions, audio: { output: { voice } }, delegation: { type: 'client' } };
-      if (request.history) session.input = request.history;
-      // Counted before the exchange so a crash mid-exchange never under-counts a billed call.
-      const used = await usage();
-      await recordUsage({ day: used.day, calls: used.calls + 1 });
-      log?.({ level: 'info', event: 'gpt_live_api_session_requested', profile, model: settings.model });
-      const answer = await exchangeOnce({ sdp: request.sdp, session });
-      if (!answer.ok) {
-        // Nothing billed when OpenAI refused before answering 2xx: give the slot back.
-        if (!answer.answered) await recordUsage({ day: used.day, calls: used.calls });
-        const mapped = classifyGptLiveApiFailure(answer);
-        log?.({ level: 'warn', event: 'gpt_live_api_session_failed', status: answer.status ?? null, code: answer.code, reasonCode: mapped.reasonCode, bridgeCode: mapped.code });
-        throw new BridgeError(mapped.status, mapped.code, mapped.message, { retryable: mapped.retryable, details: mapped.details });
-      }
-      return { status: 200, data: { ok: true, auth: 'api', session: { id: answer.sessionId },
-        transport: { type: 'webrtc', sdp: answer.sdp }, source: 'bridge', model: settings.model, voice,
-        briefing_applied: Boolean(request.briefing), greeting_applied: false } };
+      cleanSessionRequest(body);
+      // Paid GPT Live API exchanges are disabled. Fail closed before reading
+      // any secret reference, usage file or spawning the exchange child.
+      log?.({ level: 'warn', event: 'gpt_live_api_session_denied', profile });
+      throw new BridgeError(403, 'gpt_live_api_unavailable', `${PAID_GPT_LIVE_DISABLED_REASON} No other voice path was used.`);
     },
   }];
 }
 
-const GPT_LIVE_WAIT_FOR_USER = 'Opening policy: do not speak first. When the call starts, stay silent until the user '
-  + 'speaks, then answer what they said. This applies whatever the persona above says.';
 const MAX_HISTORY_ITEMS = 40;
 const MAX_BRIEFING_CHARS = 64 * 1024;
 

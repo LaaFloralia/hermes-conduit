@@ -118,7 +118,7 @@ struct LAAStaffCallEngineConfig: Codable, Equatable {
     func isEnabled(_ name: LAAStaffCallEngineName) -> Bool { engines[name.rawValue]?.enabled == true }
 
     /// Standard voice engines switched on, in the order a call tries them.
-    /// Selecting `gpt_live_api` routes strictly to GPT Live (API) with no fallback.
+    /// `gpt_live_api` is the legacy wire name for the subscription-only phone mode.
     var candidates: [VoiceCallEngine] {
         if mode == .gptLiveAPI {
             return isEnabled(.gptLiveAPI) ? [.gptLive] : []
@@ -302,38 +302,6 @@ final class LAAStaffCallEngineStore {
 
 @MainActor
 extension AppState {
-    /// Bridge-backed GPT Live client for LAA staff calls (`billing == .api` only).
-    /// Exchanges WebRTC offers through `GET /v1/calls/gpt-live/status` and
-    /// `POST /v1/calls/gpt-live/session` on the paired Mac Bridge.
-    func laaBridgeGPTLiveClient(profile: String, session: LAABridgeSession? = nil) -> GPTLiveClient {
-        GPTLiveClient(
-            profile: { profile },
-            billing: { .api },
-            statusPath: "/v1/calls/gpt-live/status",
-            sessionPath: "/v1/calls/gpt-live/session",
-            request: { path, method, body, timeoutMilliseconds in
-                guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else {
-                    throw DashboardTicketBridgeError.notReady
-                }
-                let bridge = session ?? LAABridgeSession()
-                let encodedBody: Data? = try body.map {
-                    try JSONSerialization.data(withJSONObject: $0, options: [])
-                }
-                let timeout = max(5.0, TimeInterval(timeoutMilliseconds) / 1000.0)
-                do {
-                    let response: LAABridgeResponse<LAABridgeJSONValue> = try await bridge.requestDetailed(
-                        method: method, path: path, jsonBody: encodedBody, timeout: timeout)
-                    return (response.data.foundationObject as? [String: Any]) ?? [:]
-                } catch let error as LAABridgeHTTPError {
-                    throw DashboardTicketBridgeError.http(
-                        status: error.status,
-                        detail: Self.gptLiveErrorDetail(error)
-                    )
-                }
-            }
-        )
-    }
-
     /// Keeps the Bridge's GPT Live classification code in the host detail even
     /// when the server omits the wording the failure classifier looks for.
     static func gptLiveErrorDetail(_ error: LAABridgeHTTPError) -> String {
@@ -364,9 +332,9 @@ extension AppState {
     // Freeze the profile and billing before signaling. A failed exchange or
     // reconnect must never reselect a different billing path.
     func laaStaffGPTLiveClient(for plan: LAAEmployeeCallPlan) -> GPTLiveClient {
-        guard plan.usesGPTSubscription else { return laaBridgeGPTLiveClient(profile: plan.profile) }
+        // Legacy engine-only plans cannot authorize a new subscription exchange.
         return gptLiveClient.captured(profile: plan.profile, billing: .subscription) { [weak self] in
-            self?.laaStaffCallPlan?.id == plan.id
+            plan.usesGPTSubscription && self?.laaStaffCallPlan?.id == plan.id
         }
     }
 
@@ -417,8 +385,9 @@ extension AppState {
             if LAAStaff(profile: profile) == .monetUncensored {
                 return config.isEnabled(.localLive) ? .engine(.localLive) : nil
             }
+            // Only the subscription status below knows the active model. The legacy
+            // API descriptor can be absent or configured for a different model.
             guard fresh,
-                  config.gptLiveAPIModel == "gpt-live-1.2",
                   let staff = LAAStaff(profile: profile), staff.supportsCalls,
                   let usage = try? await LAAStaffCallEngineStore.shared.readUsage(),
                   !Task.isCancelled,

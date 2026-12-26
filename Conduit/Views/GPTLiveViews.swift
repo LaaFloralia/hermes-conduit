@@ -65,7 +65,11 @@ struct GPTLiveSettingsSection: View {
         // Shown by the mode picker only once this mode is picked, maybe
         // a render before the model catches up.
         _enabled = State(initialValue: model.enabled || !showsModeToggle)
+        #if LAA_BUILD
+        _voice = State(initialValue: model.voice ?? LAAStaffGPTLiveVoice.defaultVoice)
+        #else
         _voice = State(initialValue: model.voice ?? "")
+        #endif
         _memory = State(initialValue: model.memory)
         _personality = State(initialValue: model.personality)
         _saveCalls = State(initialValue: model.saveCalls)
@@ -126,6 +130,11 @@ struct GPTLiveSettingsSection: View {
 
     private var voiceChoices: [(id: String, title: String)] {
         let options = GPTLiveVoice.all
+        #if LAA_BUILD
+        // LAA staff calls share one subscription voice; there is no server
+        // default or API-key voice in this picker.
+        return options.map { (id: $0.name, title: $0.label) }
+        #else
         var choices = [(id: "", title: AppLocalization.string("Server default"))]
         choices += options.map { (id: $0.name, title: $0.label) }
         // A voice saved by a newer build that this one doesn't list.
@@ -133,6 +142,7 @@ struct GPTLiveSettingsSection: View {
             choices.append((id: voice, title: voice))
         }
         return choices
+        #endif
     }
 
     var body: some View {
@@ -191,9 +201,15 @@ struct GPTLiveSettingsSection: View {
                     #if LAA_BUILD
                     .accessibilityIdentifier("laa.gptlive.subscription-voice")
                     #endif
+                    #if LAA_BUILD
+                    Text(verbatim: "GPT Live（サブスク）の全社員通話で共通に使う声です。初期設定は Juniper。変更は次の通話から反映されます。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    #else
                     Text("The voice GPT-Live speaks with. Server default uses the voice set on your Hermes server (voice.gpt_live in the profile's config). The model is set there too. Applies to the next conversation.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    #endif
                 } else {
                     apiSettings
                 }
@@ -237,7 +253,13 @@ struct GPTLiveSettingsSection: View {
         }
         .task { if enabled { await check() } }
         .onChange(of: model.enabled) { _, newValue in enabled = newValue }
-        .onChange(of: model.voice) { _, newValue in voice = newValue ?? "" }
+        .onChange(of: model.voice) { _, newValue in
+            #if LAA_BUILD
+            voice = newValue ?? LAAStaffGPTLiveVoice.defaultVoice
+            #else
+            voice = newValue ?? ""
+            #endif
+        }
         .onChange(of: model.memory) { _, newValue in memory = newValue }
         .onChange(of: model.personality) { _, newValue in personality = newValue }
         .onChange(of: model.saveCalls) { _, newValue in saveCalls = newValue }
