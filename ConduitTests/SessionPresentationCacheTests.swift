@@ -3533,21 +3533,51 @@ extension SessionPresentationCacheTests {
     /// The suspend path must not block the main thread on the write queue
     /// (a UserDefaults write there can wait on SwiftUI's lock, which the
     /// main thread holds during a view update: a watchdog-killed deadlock).
-    /// It is told on the main queue once the writes queued before it land.
+    /// It is told on the main queue once the writes queued before it land,
+    /// and by then the durable per-session file holds the final row.
     func testPendingWriteNotificationArrivesOnMainAfterQueuedWrites() throws {
         let suiteName = "conduit.tests.presentation-notify-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
         let cache = SessionPresentationCache(defaults: defaults, writesAsynchronously: true)
+        defer {
+            cache.purgeAll()
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let finalTimestamp = "2024-01-02T10:00:00Z"
         cache.save(
             [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "2024-01-01T10:00:00Z")],
             profile: "default",
             sessionIDs: ["session-a"]
         )
+        // A second queued write: the notification must observe the final row,
+        // not the first one.
+        cache.save(
+            [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: finalTimestamp)],
+            profile: "default",
+            sessionIDs: ["session-a"]
+        )
+
         let landed = expectation(description: "queued writes landed")
+        landed.assertForOverFulfill = true
         cache.notifyWhenPendingWritesLand {
             XCTAssertTrue(Thread.isMainThread)
-            XCTAssertNotNil(defaults.data(forKey: "conduit.sessionPresentation.v1"))
+
+            // Don't flush the writer here: the callback itself must be the barrier.
+            // Only the persisted presentation can supply a fresh reader with the
+            // missing gateway timestamp, not the writer's in-memory snapshot.
+            let files = try? self.storedFileData(in: cache, suffix: ".json")
+            XCTAssertEqual(files?.count, 1, "Both writes update one per-session file")
+            XCTAssertNil(defaults.data(forKey: "conduit.sessionPresentation.v1"))
+            let fresh = SessionPresentationCache(defaults: defaults)
+            let merged = fresh.merge(
+                [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "")],
+                profile: "default",
+                sessionIDs: ["session-a"]
+            )
+            XCTAssertEqual(merged.count, 1)
+            XCTAssertEqual(merged.first?.id, "row-1")
+            XCTAssertEqual(merged.first?.content, "Hello")
+            XCTAssertEqual(merged.first?.timestamp, finalTimestamp)
             landed.fulfill()
         }
         wait(for: [landed], timeout: 5)

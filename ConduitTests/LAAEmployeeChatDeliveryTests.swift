@@ -453,15 +453,35 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
 
             await recorder.retries.last?()
             XCTAssertTrue(state.isConnected)
-            try await waitUntil("the legacy gateway hands the message back") { state.pendingComposerSend == nil }
-            try await Task.sleep(for: .milliseconds(200))
+            try await waitUntil("the legacy gateway hands the message back") {
+                state.composerRestoreRequests.map(\.pending?.id) == [queued.id]
+            }
 
+            XCTAssertNil(state.pendingComposerSend)
             XCTAssertTrue(recorder.prompts.isEmpty, "A legacy gateway must never receive a replayed queued send")
             XCTAssertEqual(state.composerRestoreRequests.map(\.pending?.id), [queued.id],
                            "Its words go back to the draft")
             XCTAssertEqual(state.composerNotice, AppLocalization.string("Your message wasn't sent. It's back in the composer."))
+            XCTAssertEqual(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).map(\.id), [queued.id],
+                           "The waiting file stays until the composer consumes the hand-back")
+
+            // A second restore pass must not duplicate the hand-back or drop its file.
+            state.restorePendingSendsLeftBehind(dashboardID: fixture.dashboard.id)
+            XCTAssertEqual(state.composerRestoreRequests.map(\.pending?.id), [queued.id])
+            XCTAssertEqual(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).map(\.id), [queued.id])
+
+            // Only the composer consuming this hand-back removes the file.
+            let request = try XCTUnwrap(state.composerRestoreRequests.first)
+            XCTAssertFalse(state.consumeComposerRestoreRequest(UUID()))
+            XCTAssertEqual(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).map(\.id), [queued.id],
+                           "An unknown consumption leaves the waiting file alone")
+            XCTAssertTrue(state.consumeComposerRestoreRequest(request.id))
+            XCTAssertTrue(state.composerRestoreRequests.isEmpty)
             XCTAssertTrue(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).isEmpty,
-                          "The waiting file goes with the hand-back")
+                          "The waiting file goes when the composer consumes the hand-back")
+            state.restorePendingSendsLeftBehind(dashboardID: fixture.dashboard.id)
+            XCTAssertTrue(state.composerRestoreRequests.isEmpty, "A consumed hand-back must not reappear")
+            XCTAssertTrue(recorder.prompts.isEmpty)
         }
     }
 
@@ -524,18 +544,42 @@ final class LAAEmployeeChatDeliveryTests: XCTestCase {
             let state = fixture.state, recorder = fixture.recorder
             let draft = ComposerDraft(text: "connecting request", attachments: [])
             await state.reconnectForRetry(purpose: .preserveCurrent)
-            // Not reconnecting: the chat is simply not ready yet.
+
+            // A saved copy on screen while its chat connects: the message was
+            // never sent, so it is not a reconnect replay.
+            state.offlineChatCacheForTesting.record(
+                dashboardID: fixture.dashboard.id,
+                profile: fixture.key.profile,
+                sessionID: fixture.key.sessionID,
+                title: "Fixture",
+                messages: [ChatMessage(id: "100", role: .assistant, content: "Earlier", timestamp: "1")],
+                sessions: state.sessions
+            )
+            state.presentOfflineChatIfAvailable(dashboardID: fixture.dashboard.id)
+            XCTAssertTrue(state.showsOfflineChatCopy, "The saved copy is on screen while the chat connects")
             state.setTurnStateForTesting(.idle)
             state.isConnected = false
             state.isConnecting = true
+
             XCTAssertTrue(state.sendWhenConnected(draft.text, replyReference: nil, draftKey: fixture.key, composerDraft: draft))
             let queued = try XCTUnwrap(state.pendingComposerSend)
-            XCTAssertFalse(queued.queuedDuringReconnect)
+            XCTAssertFalse(queued.queuedDuringReconnect, "A saved copy was never sent")
+            XCTAssertEqual(state.pendingComposerSendOnScreen?.id, queued.id)
+            XCTAssertEqual(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).map(\.id), [queued.id])
+            XCTAssertTrue(recorder.prompts.isEmpty, "Nothing goes while the saved copy is still on screen")
 
-            await recorder.retries.last?()
+            // Release the simulated attempt before the scheduled retry can own it.
+            state.isConnecting = false
+            let retry = try XCTUnwrap(recorder.retries.last)
+            await retry()
+            XCTAssertTrue(state.isConnected)
             try await waitUntil("the waiting message goes") { !recorder.prompts.isEmpty }
-            XCTAssertEqual(recorder.prompts.count, 1)
+            try await waitUntil("its reservation ends") { state.composerDraftStore.submissions.isEmpty }
+            XCTAssertEqual(recorder.prompts.count, 1, "A legacy gateway takes the never-sent message once")
             XCTAssertNil(state.pendingComposerSend)
+            XCTAssertTrue(state.pendingComposerSendFiles(dashboardID: fixture.dashboard.id).isEmpty)
+            XCTAssertTrue(state.composerRestoreRequests.isEmpty, "It is not handed back as a reconnect replay")
+            XCTAssertEqual(recorder.turnIDs.compactMap { $0 }, [queued.clientTurnID])
         }
     }
 
