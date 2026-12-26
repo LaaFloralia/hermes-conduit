@@ -180,7 +180,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         try capture(sheet, size: CGSize(width: 390, height: 844), desktop: false, style: .dark, name: "work-live-390-dark")
     }
 
-    // MARK: - Usage (5 PNGs)
+    // MARK: - Usage (8 PNGs)
 
     func testUsageCardFlowSnapshots() throws {
         let priority = LAAUsagePriority(preferred: "ultra", accounts: ["ultra", "sub4"], excluded: ["ultra2"])
@@ -195,30 +195,33 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         ])
         let pipeline = LAAUsageRoutingModel.buildPipeline(items: items, priority: priority, now: fixedNow)
 
-        let makeView: (Bool) -> AnyView = { desktop in
-            let view = ScrollView {
+        func makeView(_ selection: LAAUsageRoutingNodeID) -> some View {
+            ScrollView {
                 VStack(alignment: .leading, spacing: LAASpace.s16) {
                     Text(verbatim: "Usage")
                         .laaTextStyle(.title)
                         .foregroundStyle(LAAColor.text)
                     LAAUsageRoutingFlowView(
                         pipeline: pipeline,
-                        selectedNodeID: .constant(.design)
+                        selectedNodeID: .constant(selection)
                     )
                 }
-                .padding(.horizontal, desktop ? LAASpacing.x3 : LAASpacing.horizontal)
+                .padding(.horizontal, LAASpacing.x5)
+                .frame(maxWidth: 760, alignment: .leading)
                 .padding(.vertical, LAASpace.s24)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(LAAColor.background)
-            return AnyView(view)
         }
 
-        try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .light, name: "usage-390-light")
-        try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .dark, name: "usage-390-dark")
-        try capture(makeView(true), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "usage-1280-light")
-        try capture(makeView(true), size: CGSize(width: 1280, height: 800), desktop: true, style: .dark, name: "usage-1280-dark")
-        try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .accessibility2, name: "usage-390-largetext")
+        try capture(makeView(.design), size: CGSize(width: 390, height: 844), desktop: false, style: .light, name: "usage-390-light")
+        try capture(makeView(.design), size: CGSize(width: 390, height: 844), desktop: false, style: .dark, name: "usage-390-dark")
+        try capture(makeView(.design), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "usage-1280-light")
+        try capture(makeView(.design), size: CGSize(width: 1280, height: 800), desktop: true, style: .dark, name: "usage-1280-dark")
+        try capture(makeView(.design), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .accessibility2, name: "usage-390-largetext")
+        try capture(makeView(.primary), size: CGSize(width: 390, height: 844), desktop: false, style: .light, name: "usage-390-orchestrator")
+        try capture(makeView(.primary), size: CGSize(width: 440, height: 956), desktop: false, style: .dark, name: "usage-440-orchestrator")
+        try capture(makeView(.primary), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "usage-1280-orchestrator")
     }
 
     // MARK: - Today (4 PNGs)
