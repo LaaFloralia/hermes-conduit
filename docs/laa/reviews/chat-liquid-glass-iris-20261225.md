@@ -1,6 +1,15 @@
 # Chat Liquid Glass and photo legibility: review (Iris, 2026-12-25)
 
-Scope: Track B on top of `78fa69f19` and `f76c3ead7`. Status: source complete, **Mac visual sign-off passed (`VERDICT: PASS`); iPhone not checked** (see observed sign-off section below).
+## Track B follow-up — 2026-12-26 JST
+
+**VERDICT: PASS** for photo legibility, sender distinction and the opaque fallback in the captured iPhone and Mac Catalyst conversations. Iris review: `pi-gpt-6.3-astra-xhigh`. [Capture matrix, measurements and limits](chat-photo-track-b-20261226.md).
+
+- Grok Build Mac VM `59df85390af7`: the real app on the iPhone 16 Pro Max simulator (440×956 pt), 16 full-size XCUI captures. Compare `trackB-440-light-photo-bright-glass-normal.png` with `trackB-440-light-photo-bright-glass-reduce-transparency.png` in `~/work/hortensia-track-b-20261226/iphone-final/`. The second frame removes the pattern, retains the sender tints and keeps both names, roles and times readable. The final Standard frames also show a gap before the reactions and a single title outline.
+- Catalyst VM `c37f3f278310`: 16 captures spanning bright/dark wallpaper × Light/Dark × Glass/Standard × normal/reduced, plus typing, group and routine notices. These precede the final shared spacing adjustment. Only iPhone was recaptured after that adjustment. Neither matrix proves TestFlight delivery.
+
+## Original review — 2026-12-25
+
+Scope: Track B on top of `78fa69f19` and `f76c3ead7`. This original pass covered Mac only; the follow-up above supplies the iPhone evidence.
 
 ## What the owner's captures show
 
