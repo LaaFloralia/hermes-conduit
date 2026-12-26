@@ -342,6 +342,13 @@ enum LAAWorkReviewerCopy {
         let second: String?
     }
 
+    struct DeferredBreakdown: Equatable {
+        let closure: Int?
+        let retry: Int?
+        let unknown: Int?
+        let total: Int
+    }
+
     struct HistoryRow: Equatable, Identifiable {
         let id: String
         let text: String
@@ -382,6 +389,65 @@ enum LAAWorkReviewerCopy {
         return trimmed
     }
 
+    // MARK: Deferred breakdown
+
+    /// Validates the optional closure/retry split against the deferred total.
+    /// Invalid or absent values stay unknown and are never counted as retry.
+    static func deferredBreakdown(_ snapshot: LAAReviewerSnapshot?) -> DeferredBreakdown? {
+        guard let snapshot else { return nil }
+        let total: Int?
+        if let deferred = snapshot.deferred {
+            total = deferred
+        } else if snapshot.state == "deferred" {
+            total = snapshot.open
+        } else {
+            total = nil
+        }
+        guard let total, total >= 0 else { return nil }
+        var closure = snapshot.closurePending.flatMap { $0 >= 0 && $0 <= total ? $0 : nil }
+        var retry = snapshot.retryPending.flatMap { $0 >= 0 && $0 <= total ? $0 : nil }
+        if let c = closure, let r = retry, c > total - r {
+            closure = nil
+            retry = nil
+        }
+        let unknown = total - (closure ?? 0) - (retry ?? 0)
+        return DeferredBreakdown(closure: closure, retry: retry, unknown: unknown, total: total)
+    }
+
+    private static func queuedCount(_ snapshot: LAAReviewerSnapshot) -> Int? {
+        guard let open = snapshot.open, open >= 0 else { return nil }
+        let held = snapshot.deferred ?? 0
+        return (0...open).contains(held) ? open - held : nil
+    }
+
+    static func deferredCompact(_ breakdown: DeferredBreakdown) -> String? {
+        guard breakdown.total > 0 else { return nil }
+        if breakdown.closure == nil && breakdown.retry == nil {
+            return "保留 \(breakdown.total)"
+        }
+        var parts: [String] = []
+        if let closure = breakdown.closure, closure > 0 { parts.append("閉鎖保留 \(closure)") }
+        if let retry = breakdown.retry, retry > 0 { parts.append("再試行待ち \(retry)") }
+        if let unknown = breakdown.unknown, unknown > 0 { parts.append("未確認 \(unknown)") }
+        return parts.isEmpty ? "保留 \(breakdown.total)" : parts.joined(separator: "・")
+    }
+
+    static func deferredDetail(_ breakdown: DeferredBreakdown) -> String? {
+        guard breakdown.total > 0 else { return nil }
+        var parts: [String] = []
+        if let closure = breakdown.closure, closure > 0 {
+            parts.append("要件・配信証跡の完了待ち（閉鎖保留）\(closure)件")
+        }
+        if let retry = breakdown.retry, retry > 0 {
+            parts.append("エラー再試行待ち\(retry)件")
+        }
+        if parts.isEmpty { return "保留\(breakdown.total)件（内訳未確認）" }
+        if let unknown = breakdown.unknown, unknown > 0 {
+            parts.append("内訳未確認\(unknown)件")
+        }
+        return "保留\(breakdown.total)件の内訳: " + parts.joined(separator: "、")
+    }
+
     // MARK: State word
 
     static func stateWord(_ snapshot: LAAReviewerSnapshot?, loading: Bool = false) -> (text: String, tone: LAAWorkTone) {
@@ -392,9 +458,17 @@ enum LAAWorkReviewerCopy {
         case "running":
             return (snapshot.batchSize.map { "Verifying \($0)" } ?? "Verifying", .link)
         case "queued":
-            return (snapshot.open.map { "Queued \($0)" } ?? "Queued", .secondaryText)
+            let base = queuedCount(snapshot).map { "Queued \($0)" } ?? "Queued"
+            if let breakdown = deferredBreakdown(snapshot), breakdown.total > 0,
+               let compact = deferredCompact(breakdown) {
+                return ("\(base)・\(compact)", .secondaryText)
+            }
+            return (base, .secondaryText)
         case "deferred":
-            return (snapshot.open.map { "Waiting \($0)" } ?? "Waiting", .secondaryText)
+            if let breakdown = deferredBreakdown(snapshot), let compact = deferredCompact(breakdown) {
+                return (compact, .secondaryText)
+            }
+            return (snapshot.open.map { "保留 \($0)" } ?? "保留", .secondaryText)
         case "limited": return ("Limited", .text)
         case "idle": return ("Idle", .secondaryText)
         case "disabled": return ("Off", .secondaryText)
@@ -495,9 +569,18 @@ enum LAAWorkReviewerCopy {
                 parts.append(count.map { "検収中\($0)件" } ?? "検収中")
                 if !refs.isEmpty { parts.append(refs.joined(separator: "、")) }
             case "queued":
-                parts.append(snapshot.open.map { "待機\($0)件" } ?? "待機中")
+                var queued = queuedCount(snapshot).map { "待機\($0)件" } ?? "待機中"
+                if let breakdown = deferredBreakdown(snapshot), breakdown.total > 0,
+                   let detail = deferredDetail(breakdown) {
+                    queued += "、\(detail)"
+                }
+                parts.append(queued)
             case "deferred":
-                parts.append((snapshot.deferred ?? snapshot.open).map { "再試行待ち\($0)件" } ?? "再試行待ち")
+                if let breakdown = deferredBreakdown(snapshot), let detail = deferredDetail(breakdown) {
+                    parts.append(detail)
+                } else {
+                    parts.append((snapshot.deferred ?? snapshot.open).map { "保留\($0)件" } ?? "保留中")
+                }
             case "limited": parts.append("上限で停止中")
             case "idle": parts.append("現在、検収処理は動いていません")
             case "disabled": parts.append("停止中")
@@ -545,13 +628,29 @@ enum LAAWorkReviewerCopy {
             }
             return Hero(sentence: sentence, second: second)
         case "queued":
-            let sentence = snapshot.open.map { "\($0)件が検収の順番を待っています。" }
+            let sentence = queuedCount(snapshot).map { "\($0)件が検収の順番を待っています。" }
                 ?? "検収の順番を待っています。"
-            return Hero(sentence: sentence, second: nil)
+            let second = deferredBreakdown(snapshot).flatMap { $0.total > 0 ? deferredDetail($0) : nil }
+            return Hero(sentence: sentence, second: second)
         case "deferred":
-            let count = snapshot.deferred ?? snapshot.open
-            let sentence = count.map { "\($0)件が再試行を待っています。" } ?? "再試行を待っています。"
-            return Hero(sentence: sentence, second: nil)
+            guard let breakdown = deferredBreakdown(snapshot), breakdown.total > 0 else {
+                return Hero(sentence: "保留中の検収があります。", second: nil)
+            }
+            let closure = breakdown.closure ?? 0
+            let retry = breakdown.retry ?? 0
+            let unknown = breakdown.unknown ?? 0
+            let sentence: String
+            if closure > 0 && retry > 0 {
+                sentence = "\(closure)件が要件・配信証跡の完了待ち（閉鎖保留）、\(retry)件がエラー再試行待ちです。"
+            } else if closure > 0 {
+                sentence = "\(closure)件が要件・配信証跡の完了待ち（閉鎖保留）です。"
+            } else if retry > 0 {
+                sentence = "\(retry)件がエラー再試行待ちです。"
+            } else {
+                sentence = "\(breakdown.total)件が保留中です。"
+            }
+            let second: String? = unknown > 0 ? "内訳未確認\(unknown)件" : nil
+            return Hero(sentence: sentence, second: second)
         case "limited":
             let second = snapshot.open.flatMap { $0 > 0 ? "\($0)件が待機中" : nil }
             return Hero(sentence: "上限に達したため、検収の起動を止めています。", second: second)

@@ -1275,6 +1275,10 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
     let state: String
     let open: Int?
     let deferred: Int?
+    /// Optional deferred breakdown: closure waits for requirements/delivery
+    /// evidence, retry waits for an error retry. Absent or invalid stays unknown.
+    let closurePending: Int?
+    let retryPending: Int?
     let batchSize: Int?
     let checkedAt: String?
     let lastArchivedAt: String?
@@ -1289,11 +1293,15 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
         lastArchivedAt: String? = nil,
         events: [Event] = [],
         ultra2: ColabUsage? = nil,
-        compute: Compute? = nil
+        compute: Compute? = nil,
+        closurePending: Int? = nil,
+        retryPending: Int? = nil
     ) {
         self.state = state
         self.open = open
         self.deferred = deferred
+        self.closurePending = closurePending
+        self.retryPending = retryPending
         self.batchSize = batchSize
         self.checkedAt = checkedAt
         self.lastArchivedAt = lastArchivedAt
@@ -1303,7 +1311,7 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case state, open, deferred, batchSize, checkedAt, lastArchivedAt, events, ultra2, compute
+        case state, open, deferred, closurePending, retryPending, batchSize, checkedAt, lastArchivedAt, events, ultra2, compute
     }
 
     init(from decoder: Decoder) throws {
@@ -1311,6 +1319,8 @@ struct LAAReviewerSnapshot: Decodable, Equatable {
         state = decodeResilientString(box, forKey: .state, fallback: "unavailable", context: "LAAReviewerSnapshot")
         open = decodeResilientOptional(box, Int.self, forKey: .open, context: "LAAReviewerSnapshot")
         deferred = decodeResilientOptional(box, Int.self, forKey: .deferred, context: "LAAReviewerSnapshot")
+        closurePending = decodeResilientOptional(box, Int.self, forKey: .closurePending, context: "LAAReviewerSnapshot")
+        retryPending = decodeResilientOptional(box, Int.self, forKey: .retryPending, context: "LAAReviewerSnapshot")
         batchSize = decodeResilientOptional(box, Int.self, forKey: .batchSize, context: "LAAReviewerSnapshot")
         checkedAt = decodeResilientOptional(box, String.self, forKey: .checkedAt, context: "LAAReviewerSnapshot")
         lastArchivedAt = decodeResilientOptional(box, String.self, forKey: .lastArchivedAt, context: "LAAReviewerSnapshot")

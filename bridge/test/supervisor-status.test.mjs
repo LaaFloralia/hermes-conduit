@@ -245,3 +245,122 @@ test('missing, malformed, oversized or symlinked status is not reported as healt
   symlinkSync(target, path);
   await assertMissing();
 });
+
+test('reviewer exposes validated closure/retry breakdown without mislabeling unknown or leaking extra fields', async (t) => {
+  const { api } = await rig(t);
+  const path = join(api.dir, 'reviewer-status.json');
+  const token = await api.token(['sessions:read']);
+  const url = '/v1/sessions/reviewer';
+  const at = new Date(checked).toISOString();
+  const base = { schema: 'laa.reviewer-status.v1', gate: 'ready', checkedAt: at, open: 5, deferred: 3, events: [] };
+  const save = (patch) => writeFileSync(path, JSON.stringify({ ...base, ...patch }));
+  const read = async () => (await api.request(url, { token })).body.data;
+
+  // Legacy v1 without breakdown: state preserved, fields absent (unknown, not retry).
+  save({});
+  let data = await read();
+  assert.equal(data.state, 'queued');
+  assert.equal(data.open, 5);
+  assert.equal(data.deferred, 3);
+  assert.equal('closurePending' in data, false);
+  assert.equal('retryPending' in data, false);
+
+  // Valid mixed breakdown.
+  save({ closurePending: 2, retryPending: 1 });
+  data = await read();
+  assert.equal(data.state, 'queued');
+  assert.equal(data.closurePending, 2);
+  assert.equal(data.retryPending, 1);
+
+  // Deferred state with known breakdown and zeros.
+  save({ open: 3, deferred: 3, closurePending: 3, retryPending: 0 });
+  data = await read();
+  assert.equal(data.state, 'deferred');
+  assert.equal(data.closurePending, 3);
+  assert.equal(data.retryPending, 0);
+
+  // Invalid values are omitted, state preserved, no secret leak.
+  for (const invalid of [
+    { closurePending: -1, retryPending: 1 },
+    { closurePending: 1.5, retryPending: 1 },
+    { closurePending: secret, retryPending: 1 },
+    { closurePending: 4, retryPending: 0 },
+    { closurePending: 2, retryPending: 2 },
+    { closurePending: 2, retryPending: secret },
+  ]) {
+    save({ open: 5, deferred: 3, ...invalid });
+    data = await read();
+    assert.equal(data.state, 'queued');
+    assert.equal(data.open, 5);
+    assert.equal(data.deferred, 3);
+    assert.equal(JSON.stringify(data).includes(secret), false);
+  }
+  save({ open: 5, deferred: 3, closurePending: 2, retryPending: 2 }); // sum 4 > 3 -> both omitted
+  data = await read();
+  assert.equal('closurePending' in data, false);
+  assert.equal('retryPending' in data, false);
+  save({ open: 5, deferred: 3, closurePending: 2, retryPending: secret }); // valid closure kept, invalid retry omitted
+  data = await read();
+  assert.equal(data.closurePending, 2);
+  assert.equal('retryPending' in data, false);
+  save({ open: 5, deferred: 3, closurePending: 4, retryPending: 1 }); // closure > deferred omitted, retry kept
+  data = await read();
+  assert.equal('closurePending' in data, false);
+  assert.equal(data.retryPending, 1);
+
+  // Extra fields never copied.
+  save({ open: 5, deferred: 3, closurePending: 2, retryPending: 1, closureNote: secret, retryNote: secret });
+  data = await read();
+  assert.equal(JSON.stringify(data).includes(secret), false);
+
+  // Gate limited exposes breakdown; disabled/unavailable omit open/deferred/breakdown.
+  save({ gate: 'limited', open: 5, deferred: 3, closurePending: 2, retryPending: 1 });
+  data = await read();
+  assert.equal(data.state, 'limited');
+  assert.equal(data.closurePending, 2);
+  assert.equal(data.retryPending, 1);
+  save({ gate: 'disabled', open: 5, deferred: 3, closurePending: 2, retryPending: 1 });
+  data = await read();
+  assert.equal(data.state, 'disabled');
+  assert.equal('closurePending' in data, false);
+  assert.equal('retryPending' in data, false);
+
+  // Stale omits breakdown.
+  save({ checkedAt: new Date(checked - 16 * 60_000).toISOString(), open: 5, deferred: 3, closurePending: 2, retryPending: 1 });
+  data = await read();
+  assert.equal(data.state, 'stale');
+  assert.equal('closurePending' in data, false);
+  assert.equal('retryPending' in data, false);
+});
+
+test('reviewer breakdown respects lease, ETag revalidation, and privacy', async (t) => {
+  let now = checked;
+  const { api } = await rig(t, () => now);
+  const path = join(api.dir, 'reviewer-status.json');
+  const token = await api.token(['sessions:read']);
+  const url = '/v1/sessions/reviewer';
+  const at = new Date(checked).toISOString();
+  const base = { schema: 'laa.reviewer-status.v1', gate: 'ready', checkedAt: at, open: 4, deferred: 2,
+    workerUntil: new Date(deadline).toISOString(), batchSize: 1, events: [] };
+  writeFileSync(path, JSON.stringify({ ...base, closurePending: 1, retryPending: 1 }));
+  const first = await api.request(url, { token });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.data.state, 'running');
+  assert.equal(first.body.data.closurePending, 1);
+  assert.equal(first.body.data.retryPending, 1);
+  const tag = first.headers.get('etag');
+  const same = await api.request(url, { token, headers: { 'if-none-match': tag } });
+  assert.equal(same.status, 304);
+  writeFileSync(path, JSON.stringify({ ...base, closurePending: 2, retryPending: 0 }));
+  const changed = await api.request(url, { token, headers: { 'if-none-match': tag } });
+  assert.equal(changed.status, 200);
+  assert.equal(changed.body.data.closurePending, 2);
+  assert.equal(changed.body.data.retryPending, 0);
+  assert.notEqual(changed.headers.get('etag'), tag);
+  // Lease expiry -> stale, breakdown omitted.
+  now = deadline;
+  const stale = await api.request(url, { token });
+  assert.equal(stale.body.data.state, 'stale');
+  assert.equal('closurePending' in stale.body.data, false);
+  assert.equal('retryPending' in stale.body.data, false);
+});
