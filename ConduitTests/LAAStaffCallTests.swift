@@ -8,6 +8,37 @@ import Combine
 
 @MainActor
 final class LAAStaffCallTests: XCTestCase {
+    func testCallAndChatReleaseHoldsWithoutSwitchingSessionsOrOverridingMute() throws {
+        let control = FakeControl()
+        let calls = LAAEmployeeCallCoordinator(control: control)
+        calls.start(profile: "laa-cto", name: "Ada", conversationID: "original")
+        let context = try XCTUnwrap(control.context)
+        func publish(_ mode: LiveMicrophoneMode, muted: Bool = false) {
+            control.onUpdate?(.init(context: context, phase: .connected, muted: muted, microphoneMode: mode,
+                                    activity: .thinking))
+        }
+        publish(.handsFree)
+        calls.setMicrophoneMode(.waiting, callID: context.id)
+        publish(.waiting)
+        calls.setMicrophoneMode(.held, callID: UUID())
+        publish(.waiting, muted: true)
+        calls.setMicrophoneMode(.held, callID: context.id)
+        XCTAssertEqual(control.modes, [.waiting])
+        publish(.waiting)
+        calls.setMicrophoneMode(.held, callID: context.id)
+        publish(.held)
+        calls.showChat()
+        XCTAssertFalse(calls.isShowingCall)
+        publish(.waiting)
+        calls.setMicrophoneMode(.held, callID: context.id)
+        publish(.held)
+        calls.showCall()
+        XCTAssertEqual(control.modes, [.waiting, .held, .waiting, .held, .waiting])
+        XCTAssertNil(control.requestedMute)
+        XCTAssertEqual(calls.snapshot?.context, context)
+        XCTAssertEqual(control.endCount, 0)
+    }
+
     func testDefaultCallIsUnavailableOnlyWhileAnEmployeePlanIsPending() {
         let harness = CarPlayVoiceCoordinatorTests.makeSharedHarness()
         addTeardownBlock { [defaults = harness.defaults, suite = harness.defaultsSuiteName] in
@@ -830,6 +861,8 @@ private final class FakeControl: LAAEmployeeCallControlling {
     var onUpdate: ((LAAEmployeeCallSnapshot) -> Void)?
     var context: LAAEmployeeCallContext?
     var requestedMute: Bool?
+    var modes: [LiveMicrophoneMode] = []
+    func setMicrophoneMode(_ mode: LiveMicrophoneMode) { modes.append(mode) }
     var requestedSpeaker: Bool?
     var endCount = 0
     var consent: LiveVoiceModeName?

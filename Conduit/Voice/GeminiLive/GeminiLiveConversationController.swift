@@ -272,6 +272,8 @@ final class GeminiLiveConversationController: ObservableObject {
     private let missingConsent: @MainActor () -> LiveVoiceModeName?
     @Published private(set) var transcript: [VoiceConversationTranscriptEntry] = []
     @Published private(set) var isMicrophoneMuted = false { didSet { syncHeadsetMute() } }
+    @Published private(set) var microphoneMode: LiveMicrophoneMode = .handsFree
+    private var inputClosed: Bool { isMicrophoneMuted || microphoneMode == .waiting }
     /// Whether a call starting now starts with the microphone off: a call
     /// from Hermes the user muted in CallKit before this call was running.
     var startsMuted: () -> Bool = { false }
@@ -462,8 +464,11 @@ final class GeminiLiveConversationController: ObservableObject {
     /// Checks the host, the microphone, then connects. Any refusal leaves
     /// the controller `.failed` with the reason; it never falls back to
     /// another voice mode on its own.
-    func start() async {
+    func start() async { await start(preservingHoldMode: false) }
+
+    func start(preservingHoldMode: Bool) async {
         guard !isActive else { return }
+        microphoneMode = preservingHoldMode ? microphoneMode.released : .handsFree
         observeCallAudio()
         let widgetAuthorization = initialWidgetCaptureAuthorization
         // A mute belongs to the conversation it was set in: a new one (one
@@ -624,13 +629,25 @@ final class GeminiLiveConversationController: ObservableObject {
         phase = .idle
     }
 
+    func setMicrophoneMode(_ mode: LiveMicrophoneMode) {
+        let ready = session?.isReady == true && !audioPaused && endRequestedAt == nil
+        guard microphoneMode.permits(mode, ready: ready, muted: isMicrophoneMuted) else { return }
+        let wasClosed = inputClosed
+        microphoneMode = mode
+        if inputClosed != wasClosed { applyInputGate() }
+    }
+
     func setMicrophoneMuted(_ muted: Bool) {
         guard muted != isMicrophoneMuted else { return }
+        let wasClosed = inputClosed
+        if muted { microphoneMode = microphoneMode.released }
         isMicrophoneMuted = muted
-        // Ending: capture is already closed for good, and the user's turn
-        // already ended.
+        if inputClosed != wasClosed { applyInputGate() }
+    }
+
+    private func applyInputGate() {
         guard endRequestedAt == nil else { return }
-        if muted {
+        if inputClosed {
             stopInput()
             // End the user's turn now instead of waiting for more audio
             // (a pause already ended it).
@@ -819,6 +836,7 @@ final class GeminiLiveConversationController: ObservableObject {
     static let earlyResumeDelays: [Duration] = [.milliseconds(500), .seconds(1), .seconds(2)]
 
     private func pauseForAudioInterruption() {
+        if microphoneMode == .held { microphoneMode = .waiting }
         let wasPaused = audioPaused
         if !audioPaused {
             audioPaused = true
@@ -949,7 +967,7 @@ final class GeminiLiveConversationController: ObservableObject {
         }
         // A reconnect in progress restarts the microphone once it's ready.
         guard session?.isReady == true else { return false }
-        if isMicrophoneMuted {
+        if inputClosed {
             // Any cue seen during this pause counts, whoever asks.
             guard audioReturned || audioReturnSeen else { return false }
         } else if !inputRunning {
@@ -1004,7 +1022,7 @@ final class GeminiLiveConversationController: ObservableObject {
             }
             // An alarm that rang while connecting holds the audio: the call
             // pauses instead of failing (#376).
-            if isMicrophoneMuted {
+            if inputClosed {
                 // Muted while connecting: the call is established without
                 // the microphone, so a later unmute is an ordinary unmute,
                 // not a widget launch that may have expired since.
@@ -1022,6 +1040,10 @@ final class GeminiLiveConversationController: ObservableObject {
             if endRequestedAt == nil { dispatch(tools.pendingUpdates(), holdingOutcomes: true) }
             scheduleIdleFlush()
         case .reconnecting:
+            if microphoneMode == .held {
+                microphoneMode = .waiting
+                stopInput()
+            }
             if endRequestedAt == nil { phase = .reconnecting }
             output.interrupt()
             modelTurnActive = false
@@ -1154,7 +1176,7 @@ final class GeminiLiveConversationController: ObservableObject {
     }
 
     private func microphoneChunk(_ chunk: Data) {
-        guard !isMicrophoneMuted, !audioPaused, let session, session.isReady else { return }
+        guard !inputClosed, !audioPaused, let session, session.isReady else { return }
         guard !isMicrophoneGatedForSpeaker else { return }
         session.send(.audio(chunk))
     }
@@ -1615,7 +1637,7 @@ final class GeminiLiveConversationController: ObservableObject {
     /// False when the microphone couldn't start; the phase is then failed.
     @discardableResult
     private func startInput(pausingOnFailure: Bool = false, scheduleRetryOnFailure: Bool = true) -> Bool {
-        guard !inputRunning else { return true }
+        guard !inputRunning, !inputClosed else { return true }
         // Ending: the microphone stays closed.
         guard endRequestedAt == nil else { return true }
         guard initialWidgetCaptureAuthorization?.mayStartCapture != false else {

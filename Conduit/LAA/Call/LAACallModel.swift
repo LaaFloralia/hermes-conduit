@@ -36,6 +36,7 @@ struct LAAEmployeeCallSnapshot: Equatable {
     var phase: LAAEmployeeCallPhase
     var connectedAt: Date? = nil
     var muted = false
+    var microphoneMode: LiveMicrophoneMode? = nil
     var speaker = false
     /// Native calls use the system route picker instead of the app's speaker toggle.
     var usesSystemRoutePicker = false
@@ -62,11 +63,13 @@ protocol LAAEmployeeCallControlling: AnyObject {
     func grantConsent(_ mode: LiveVoiceModeName)
     func start(_ context: LAAEmployeeCallContext)
     func setMuted(_ muted: Bool)
+    func setMicrophoneMode(_ mode: LiveMicrophoneMode)
     func setSpeaker(_ speaker: Bool)
     func end()
 }
 
 extension LAAEmployeeCallControlling {
+    func setMicrophoneMode(_ mode: LiveMicrophoneMode) {}
     func requiredConsent(for context: LAAEmployeeCallContext) -> LiveVoiceModeName? { nil }
     func grantConsent(_ mode: LiveVoiceModeName) {}
 }
@@ -231,8 +234,21 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
         }
     }
 
-    func showChat() { isShowingCall = false }
-    func showCall() { if snapshot != nil { isShowingCall = true } }
+    func setMicrophoneMode(_ next: LiveMicrophoneMode, callID: UUID) {
+        guard let snapshot, snapshot.context.id == callID, let mode = snapshot.microphoneMode,
+              mode.permits(next, ready: snapshot.phase == .connected, muted: snapshot.muted) else { return }
+        control.setMicrophoneMode(next)
+    }
+
+    func showChat() {
+        if let snapshot, snapshot.microphoneMode == .held { control.setMicrophoneMode(.waiting) }
+        isShowingCall = false
+    }
+    func showCall() {
+        guard let snapshot else { return }
+        if snapshot.microphoneMode == .held { control.setMicrophoneMode(.waiting) }
+        isShowingCall = true
+    }
     func toggleMute() { if let snapshot { control.setMuted(!snapshot.muted) } }
     func toggleSpeaker() { if let snapshot { control.setSpeaker(!snapshot.speaker) } }
 
@@ -312,6 +328,7 @@ final class LAAEmployeeCallCoordinator: ObservableObject {
 
     func end() {
         guard let snapshot else { return }
+        if snapshot.microphoneMode == .held { control.setMicrophoneMode(.waiting) }
         if let retryTask {
             retryTask.cancel()
             self.retryTask = nil

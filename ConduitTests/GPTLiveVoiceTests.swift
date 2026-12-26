@@ -1136,6 +1136,49 @@ extension VoiceConversationControllerTests {
         controller.stop()
     }
 
+    func testSubscriptionHoldClosesOnlyTheMicrophoneWhileDelegationFinishes() async {
+        var clock = Date(timeIntervalSince1970: 1000)
+        let (controller, session, jobs, backend) = makeGPTController(clock: { clock })
+        await controller.start()
+        defer { controller.stop() }
+        session.becomeReady()
+        XCTAssertEqual(controller.billing, .subscription)
+        controller.setMicrophoneMode(.waiting)
+        XCTAssertEqual(session.microphoneEnabled, false)
+        controller.setMicrophoneMode(.held)
+        XCTAssertEqual(session.microphoneEnabled, true)
+        session.onEvent?(.turnDone(role: "user", transcript: "Check the build."))
+        session.onEvent?(.delegation(id: "build", text: "Check the build."))
+        controller.setMicrophoneMode(.waiting)
+        await settle(until: { backend.submissions.count == 1 })
+        XCTAssertEqual(backend.submissions.count, 1)
+        session.onEvent?(.turnDone(role: "assistant", transcript: "Checking."))
+        clock += GPTLiveConversationController.userQuietInterval + 1
+        jobs.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: "Build passed.", reasoning: nil))
+        controller.deliverPendingJobUpdates()
+        controller.flushPendingContextIfIdle()
+        XCTAssertTrue(session.speakable.contains { $0.delegationID == "build" && $0.text.contains("Build passed.") })
+        XCTAssertEqual(session.microphoneEnabled, false)
+        controller.setMicrophoneMode(.held)
+        session.onAudioPaused?(true)
+        session.onAudioPaused?(false)
+        XCTAssertEqual(controller.microphoneMode, .waiting)
+        #if LAA_BUILD
+        controller.setMicrophoneMode(.held)
+        session.onTransportInterrupted?(true)
+        session.onTransportInterrupted?(false)
+        XCTAssertEqual(controller.microphoneMode, .waiting)
+        #endif
+        controller.setMicrophoneMuted(true)
+        controller.setMicrophoneMode(.held)
+        controller.setMicrophoneMode(.handsFree)
+        XCTAssertEqual(session.microphoneEnabled, false)
+        controller.setMicrophoneMuted(false)
+        XCTAssertEqual(session.microphoneEnabled, true)
+        XCTAssertEqual(session.started, 1)
+        XCTAssertEqual(session.stopped, 0)
+    }
+
     func testGPTLiveBriefsTheModelOnStartAndMutesWithTheLocalTrack() async {
         let (controller, session, _, _) = makeGPTController(clock: Date.init)
         await controller.start()

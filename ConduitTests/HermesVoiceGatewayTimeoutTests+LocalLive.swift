@@ -453,6 +453,30 @@ extension HermesVoiceGatewayTimeoutTests {
         session.stop()
     }
 
+    func testLocalLiveReleaseSendsSilenceAndKeepsTheSocketForTheNextHold() async throws {
+        let (session, sockets) = makeLocalLiveSession()
+        session.start()
+        defer { session.stop() }
+        await localLiveSettle(until: { sockets().first?.sent.isEmpty == false })
+        let socket = try XCTUnwrap(sockets().first)
+        socket.deliver(["type": "session.updated"])
+        try await passLocalLiveReadiness(socket, session: session)
+        let start = socket.sent.count
+        session.send(.audio(Data([1, 0, 3, 0])))
+        session.send(.audioStreamEnd)
+        session.send(.audio(Data([5, 0])))
+        await localLiveSettle(until: { socket.sent.count >= start + 3 })
+        let frames = Array(socket.sent.dropFirst(start))
+        XCTAssertEqual(frames.compactMap { $0["type"] as? String }, Array(repeating: "input_audio_buffer.append", count: 3))
+        guard frames.count == 3 else { return XCTFail("missing input frames") }
+        let silence = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(frames[1]["audio"] as? String)))
+        XCTAssertFalse(silence.isEmpty)
+        XCTAssertTrue(silence.allSatisfy { $0 == 0 })
+        XCTAssertEqual(frames[2]["audio"] as? String, Data([5, 0]).base64EncodedString())
+        XCTAssertEqual(sockets().count, 1)
+        XCTAssertTrue(session.isReady)
+    }
+
     /// The upsampler is the connection's: a dropped connection's held
     /// sample never reaches the next connection's first chunk.
     func testLocalLiveReconnectStartsTheMicrophoneStreamAfresh() async throws {

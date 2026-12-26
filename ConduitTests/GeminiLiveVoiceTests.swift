@@ -1596,6 +1596,43 @@ extension VoiceConversationControllerTests {
         controller.stop()
     }
 
+    func testLocalLiveHoldClosesInputOnceWithoutCancellingToolWork() async {
+        let (controller, session, input, _, jobs) = makeGeminiController(clock: Date.init)
+        await controller.start()
+        defer { controller.stop() }
+        session.becomeReady()
+        XCTAssertEqual(controller.microphoneMode, .handsFree)
+        controller.setMicrophoneMode(.waiting)
+        XCTAssertFalse(input.running)
+        let initial = session.sent.count
+        input.onChunk?(Data([1, 2]))
+        XCTAssertEqual(session.sent.count, initial)
+        controller.setMicrophoneMode(.held)
+        XCTAssertTrue(input.running)
+        input.onChunk?(Data([1, 2]))
+        controller.setMicrophoneMode(.waiting)
+        controller.setMicrophoneMode(.waiting)
+        input.onChunk?(Data([3, 4]))
+        XCTAssertEqual(session.sent.count, initial + 2, "one chunk and one stream end")
+        XCTAssertEqual((session.sent.last?["realtimeInput"] as? [String: Any])?["audioStreamEnd"] as? Bool, true)
+        session.onEvent?(.toolCall([.init(id: "check", name: "start_job", arguments: ["instructions": "check the build"])]))
+        await settle(until: { jobs.jobs.count == 1 })
+        XCTAssertEqual(jobs.jobs.count, 1)
+        controller.setMicrophoneMode(.held)
+        session.isReady = false
+        session.onStateChange?(.reconnecting)
+        session.becomeReady()
+        XCTAssertEqual(controller.microphoneMode, .waiting)
+        XCTAssertFalse(input.running)
+        controller.setMicrophoneMuted(true)
+        controller.setMicrophoneMode(.held)
+        controller.setMicrophoneMuted(false)
+        XCTAssertFalse(input.running, "headset unmute must not override hold mode")
+        controller.setMicrophoneMode(.handsFree)
+        XCTAssertTrue(input.running)
+        XCTAssertEqual(jobs.jobs.count, 1)
+    }
+
     func testGeminiLiveMuteStopsTheMicrophoneAndEndsTheUsersTurn() async {
         let (controller, session, input, _, _) = makeGeminiController(clock: Date.init)
         await controller.start()
