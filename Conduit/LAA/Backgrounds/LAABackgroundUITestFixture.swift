@@ -796,13 +796,23 @@ struct LAABackgroundUITestFixtureScreen: View {
             if argument("-LAA_CAPTURE_SURFACE") == "work-sessions"
                 || argument("-LAA_CAPTURE_SURFACE") == "work-desktop" { captureReady = true }
             if LAALabCaptureFixture.enabled { captureReady = true }
-            if let raw = argument("-LAA_CAPTURE_KIND") {
+            if args.contains("-LAA_TRACK_B_MATRIX") {
+                guard argument("-LAA_CAPTURE_KIND") == "photo",
+                      let key = LAAConversationScope.current(fake.state),
+                      let exposure = argument("-LAA_CAPTURE_PHOTO"), ["bright", "dark"].contains(exposure),
+                      let choice = argument("-LAA_CAPTURE_BUBBLE").flatMap(LAABackground.Bubble.init(rawValue:)),
+                      let data = PhotoMatrixReadout.photo(bright: exposure == "bright") else { return }
+                do {
+                    try LAABackgroundStore.shared.savePhoto(data, for: key, dim: 0, blur: 0)
+                    var saved = LAABackgroundStore.shared.setting(for: key)
+                    saved.bubbleChoice = choice
+                    try LAABackgroundStore.shared.save(saved, for: key)
+                    captureReady = true
+                } catch { return }
+            } else if let raw = argument("-LAA_CAPTURE_KIND") {
                 guard let kind = LAABackground.Kind(rawValue: raw), let key = LAAConversationScope.current(fake.state) else { return }
                 do {
-                    if kind == .photo, args.contains("-LAA_TRACK_B_MATRIX") {
-                        guard let data = PhotoMatrixReadout.photo(bright: argument("-LAA_CAPTURE_PHOTO") == "bright") else { return }
-                        try LAABackgroundStore.shared.savePhoto(data, for: key, dim: 0, blur: 0)
-                    } else if kind == .photo {
+                    if kind == .photo {
                         // "-LAA_CAPTURE_PHOTO bright|dark|busy"; the older
                         // "-LAA_CAPTURE_WHITE" still means bright.
                         let photo = argument("-LAA_CAPTURE_PHOTO")
