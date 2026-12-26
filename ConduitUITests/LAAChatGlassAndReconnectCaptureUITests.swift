@@ -113,12 +113,15 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
     // MARK: - 1. Set 1 busy photo + glass & Ada 5-button bar (including Read Aloud)
 
     func testCaptureSet1BusyPhotoGlassAndAdaFiveButtonBarLightAndDark() {
+        // Use the same full-bleed portrait behind both glass conversations.
+        // Reconnect and header coverage keep the dense, fitted checkerboard.
+        let photo = "busy-portrait"
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
 
             // Set 1: busy photo + Liquid Glass including ✨ reaction chip edge
             do {
-                let app = launchChatFixture(fixture: "owner-fix", dark: dark)
+                let app = launchChatFixture(fixture: "owner-fix", photo: photo, dark: dark)
                 defer { app.terminate() }
                 XCTAssertTrue(app.buttons["chat.message.copy"].firstMatch.waitForExistence(timeout: 10))
                 Thread.sleep(forTimeInterval: 1.0)
@@ -129,6 +132,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
             do {
                 let app = launchChatFixture(
                     fixture: "owner-fix-full",
+                    photo: photo,
                     dark: dark,
                     extra: ["-LAA_FIXTURE_PROFILE", "laa-cto"]
                 )
