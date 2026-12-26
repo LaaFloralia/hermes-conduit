@@ -970,8 +970,28 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(data.profiles.some(p => p.id.startsWith('agy-opus-')), false, 'No automatic Ultra Opus root');
   assert.equal(Boolean(ultraOpus.metered), false);
   assert.match(ultraOpus.label, /Google AI Ultra/);
-  assert.equal(data.models.length, 18 + orchestratorPresets.length);
-  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 18);
+  assert.equal(data.models.length, 19 + orchestratorPresets.length);
+  assert.equal(data.models.filter((m) => !String(m.model).startsWith('preset:')).length, 19);
+  // The launcher consumes pickerProfiles, not the switch-only inventory. Every
+  // visible effort must join to its provider/model without granting a new root.
+  const sheet = new Map(data.pickerProfiles.map(p => [p.id, p]));
+  const roots = new Set(data.profiles.map(p => p.id));
+  for (const [harness, provider, model] of [
+    ['antigravity', 'antigravity', 'gemini-4-neon'], ['antigravity', 'antigravity', 'gemini-4-carbon'],
+    ['pi', 'pi', 'gpt-6.3-astra'], ['pi', 'pi-google', 'gemini-4-neon'], ['pi', 'pi-google', 'gemini-4-carbon'],
+    ['pi', 'pi-opengateway', 'deepseek/deepseek-v4.1-flash-santa'],
+    ['pi', 'pi-opengateway', 'deepseek/deepseek-v4.1-flash-eco'], ['pi', 'claude', 'claude-opus-5-6'],
+    ['pi-claude-api', 'pi-claude-api', 'claude-opus-5-6'], ['devin-cloud', 'devin-cloud', 'devin-cloud'],
+  ]) {
+    const row = data.models.find(m => m.harnessId === harness && m.provider === provider && m.model === model);
+    assert.ok(row?.profiles.length, `${harness}/${provider}/${model}`);
+    for (const id of row.profiles) {
+      const p = sheet.get(id);
+      assert.deepEqual([p?.provider, p?.model], [provider, model], id);
+      if (!roots.has(id)) assert.equal(p.available, false, id);
+    }
+  }
+  assert.equal(data.pickerProfiles.some(p => /opencode|deepinfra|fireworks/.test(p.provider) || p.effort === 'max'), false);
   assert.equal(data.models.some(m => m.provider === 'antigravity' && m.model === 'claude-opus-5-6'), false, 'Antigravity Opus 5.6 reverted to 5.5 while unavailable');
   assert.equal(data.models.some(m => m.model === 'claude-sonnet-5-6'), false, 'Pi Sonnet 5.6 (sub and API) removed');
   assert.equal(data.chat.models.some(m => m.model === 'claude-sonnet-5-6' || m.chatModel === 'claude-sonnet-5-6'), false, 'Pi Sonnet 5.6 removed from chat');
@@ -983,7 +1003,7 @@ test('live /v1/session-options route excludes On Hold and local/Colab LLMs and k
   assert.equal(new Set(presetModels.map((m) => m.label)).size, presetModels.length, 'all preset labels must be unique');
   assert.equal(presetModels.some(m => /^preset-(opus|astra)-/.test(m.presetId)), false);
   assert.equal(presetModels.find(m => m.presetId === 'preset-helium-ds1214')?.presetParentProfile, 'neon-high');
-  assert.equal(data.profiles.filter(p => p.preset).length, 5);
+  assert.equal(data.pickerProfiles.filter(p => p.preset).length, 5);
   assert.match(String(presetModels.find(m => m.presetId === 'preset-carbon-flagship')?.label), /Opus 5\.6/);
   assert.match(String(presetModels.find(m => m.presetId === 'preset-neon-astra-helium')?.label), /Opus 5\.6/);
   for (const m of presetModels) {

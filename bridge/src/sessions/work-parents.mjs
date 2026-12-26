@@ -52,7 +52,8 @@ export function matchesWorkParent(choiceId, seat, opts = {}) {
   if (choiceId === 'lab-echo') return seat?.id === choiceId && seat.provider === 'lab' && seat.model === 'echo';
   if (seat?.effort === 'max') return false;
   const window = astraParentWindow(opts.registry, opts.now);
-  if (window && window.allowedParents.includes(choiceId)) {
+  if (window) {
+    if (!window.allowedParents.includes(choiceId)) return false;
     const route = astraRoutes.get(choiceId);
     return !!route && seat?.id === choiceId && seat.provider === route[0]
       && seat.model === route[1] && seat.effort === route[2] && seat.effort !== 'max';

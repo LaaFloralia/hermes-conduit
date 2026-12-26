@@ -5,7 +5,7 @@ import { parseDesign } from '../src/flow/parse.mjs';
 import { loadFlowConfig, validateFlowConfig } from '../src/flow/config.mjs';
 
 const allowedProfiles = ['neon-high', 'neon-xhigh'];
-const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 const stale = ['opus-medium', 'opus-high', 'opus-max', 'opus-xhigh', 'mythos-high', 'agy-opus-medium', 'sonnet-high',
   'hydrogen-high', 'helium-high', 'pi-gpt-6.3-astra-high', 'pi-gpt-6.3-astra-xhigh', 'pi-api-neon-high',
   'pi-neon-high', 'carbon-high', 'preset-uncensored-abliterated', 'unknown'];

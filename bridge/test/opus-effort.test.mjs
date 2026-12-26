@@ -7,7 +7,8 @@ import { loadFlowConfig } from '../src/flow/config.mjs';
 import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 
 const base = '/Users/laa/hq/harness/';
-const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+const AFTER_WINDOW = Date.parse('2026-12-28T00:00:00Z');
+test.beforeEach(t => { t.mock.method(Date, 'now', () => AFTER_WINDOW); });
 const registry = JSON.parse(readFileSync(base + 'models.json', 'utf8'));
 for (const [label, googleState, gptState, opusFallback] of [
   ['healthy', 'healthy', 'healthy', false],

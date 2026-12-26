@@ -56,7 +56,7 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
   const presetCount = table.orchestratorPresets.length;
   const nonPresetSession = rec.entrances.sessionNew.eligibleIds.filter((id) => !id.includes(':preset:'));
   assert.equal(rec.entrances.sessionNew.eligibleCount, 2 + presetCount);
-  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 18 + presetCount);
+  assert.equal(rec.entrances.sessionSwitch.eligibleCount, 19 + presetCount);
   assert.equal(rec.entrances.sessionNew.eligibleIds.filter((id) => id.includes(':preset:')).length, presetCount);
   assert.deepEqual(nonPresetSession, ['antigravity:gemini-4-carbon', 'antigravity:gemini-4-neon']);
   assert.ok(rec.entrances.sessionSwitch.eligibleIds.includes('antigravity:claude-opus-5-5'));
@@ -173,6 +173,7 @@ test('live models.json 4-entrance reconciliation matches canonical catalog and p
 
 test('entriesForContext enforces owner/child/confidential/flow/providerSwitch/canChangeModel/persistent boundaries', () => {
   const table = loadLive();
+  if (table.dispatch?.astraParentWindow) table.dispatch.astraParentWindow.enabled = false;
   const opts = sessionOptionsFrom(table);
   const { catalog } = opts;
 

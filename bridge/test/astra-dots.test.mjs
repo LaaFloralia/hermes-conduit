@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const profile = 'pi-gpt-6.3-astra-high';
-const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+const AFTER_WINDOW = Date.parse('2026-12-28T00:00:00Z');
+test.beforeEach(t => { t.mock.method(Date, 'now', () => AFTER_WINDOW); });
 const registry = {
   orchestratorPresets: [{ id: 'preset-helium-ds1214', parentProfile: 'neon-high' }],
   profiles: {

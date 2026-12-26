@@ -101,11 +101,11 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const reg = registry !== undefined ? registry : readModelsRegistry(modelsFile ? { file: modelsFile } : undefined);
   const activeParents = activeFlowParents({ registry: reg, now });
   // No configuration, quota signal or API override can add another Work parent.
-  if (!rawAllowed.includes('neon-high') || !rawAllowed.every(p => activeParents.includes(p))) {
+  if (!rawAllowed.includes('neon-high') || !rawAllowed.every(p => FLOW_PARENTS.includes(p) || activeParents.includes(p))) {
     throw new Error('implementation_allowedProfiles_invalid');
   }
   if (impl.defaultProfile !== 'neon-high') throw new Error('implementation_defaultProfile_invalid');
-  const defaultProfile = impl.defaultProfile;
+  const defaultProfile = activeParents.includes(impl.defaultProfile) ? impl.defaultProfile : activeParents[0];
   const allowedProfiles = activeParents.filter(id => rawAllowed.includes(id) || !FLOW_PARENTS.includes(id));
   const when = raw.advisorWhen ?? {};
   if (!SIZES.includes(when.minSize) || !Array.isArray(when.risk) || !when.risk.every((risk) => RISKS.includes(risk))) throw new Error('advisorWhen_invalid');
@@ -232,7 +232,8 @@ export function flowConfigReader(options = {}) {
   let cached = null, mark = '';
   const mtime = (path) => { try { return statSync(path).mtimeMs; } catch { return 0; } };
   return () => {
-    const next = `${mtime(file)}:${mtime(options.defaults ?? DEFAULT_FILE)}:${mtime(modelsFile)}:${geminiApiOverrideActive() ? '1' : '0'}`;
+    const parents = activeFlowParents({ registry: options.registry ?? readModelsRegistry({ file: modelsFile }), now: options.now });
+    const next = `${mtime(file)}:${mtime(options.defaults ?? DEFAULT_FILE)}:${mtime(modelsFile)}:${geminiApiOverrideActive() ? '1' : '0'}:${parents.join(',')}`;
     if (!cached || next !== mark) { cached = loadFlowConfig({ ...options, file, modelsFile }); mark = next; }
     return cached;
   };

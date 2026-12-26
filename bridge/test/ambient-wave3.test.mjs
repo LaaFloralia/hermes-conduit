@@ -151,6 +151,7 @@ test('C-5: agent fields reject English and handoffs; owner text remains verbatim
   const sessionStore = createSessionStore({ file: join(h.stateDir, 'lint-sessions.json') });
   const service = createSessionService({
     sessionStore, daemon: fixtureDaemon([]), daemonMode: false, adapter: {}, notify: noop,
+    now: () => Date.parse('2026-12-28T00:00:00Z'),
     choices: () => ({ profiles: [{ id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }] }),
     quotaGate: async () => ({ decision: 'allow' }),
   });

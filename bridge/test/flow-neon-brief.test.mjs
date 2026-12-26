@@ -9,7 +9,8 @@ import { advisorTask, packageTask } from '../src/flow/prompts.mjs';
 // stays in the brief. The Neon autonomy line itself comes once from the HQ delegation layer.
 const CLAUDE_SUB_ID_IN_TEXT = /(?<![a-z0-9-])(?:opus|sonnet|mythos|haiku|fable)-[a-z0-9-]+|(?<![a-z0-9-])opus-\*/i;
 const STYLE_PREFIX = '- Package "prompt" by seat (owner 2026-12-09):';
-const base = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
+const base = { ...loadFlowConfig({ file: '/nonexistent', apiOverride: false, now: AFTER_WINDOW }), now: AFTER_WINDOW };
 const flow = { id: 'flw_neon', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
 const styleLine = (config) => advisorTask({ flow, config }).prompt.split('\n').find((line) => line.startsWith(STYLE_PREFIX));
 const withProfiles = (allowedProfiles, claudeMax) => ({ ...base, claudeMax, advisorProfiles: [],

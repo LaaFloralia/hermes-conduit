@@ -8,7 +8,8 @@ import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { validateFlowConfig } from '../src/flow/config.mjs';
-const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+const AFTER_WINDOW = Date.parse('2026-12-28T00:00:00Z');
+test.beforeEach(t => { t.mock.method(Date, 'now', () => AFTER_WINDOW); });
 
 test('geminiApiOverrideActive and mapGeminiApiProfile map Neon/Hydrogen/3p cleanly', () => {
   assert.equal(geminiApiOverrideActive({ LAA_GEMINI_API_OVERRIDE: '1' }), true);
