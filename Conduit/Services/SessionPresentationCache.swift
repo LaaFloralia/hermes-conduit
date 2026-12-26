@@ -64,6 +64,30 @@ final class SessionPresentationFileStore {
         return base.appendingPathComponent("SessionPresentation", isDirectory: true)
     }
 
+    /// Scratch suites share an isolated directory by object identity, without
+    /// writing a scope identifier to preferences or retaining a finished suite.
+    private final class ScratchRoots: @unchecked Sendable {
+        private let lock = NSLock()
+        private let roots = NSMapTable<UserDefaults, NSURL>(
+            keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory
+        )
+
+        func directory(for suite: UserDefaults) -> URL {
+            lock.withLock {
+                if let existing = roots.object(forKey: suite) { return existing as URL }
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("SessionPresentationTests", isDirectory: true)
+                    .appendingPathComponent(UUID().uuidString, isDirectory: true)
+                roots.setObject(url as NSURL, forKey: suite)
+                return url
+            }
+        }
+    }
+
+    private static let scratchRoots = ScratchRoots()
+
+    static func scratchRoot(for suite: UserDefaults) -> URL { scratchRoots.directory(for: suite) }
+
     /// Removes the pre-file UserDefaults blobs. Idempotent.
     static func removeLegacyDefaults(_ defaults: UserDefaults) {
         for key in legacyKeys where defaults.object(forKey: key) != nil {
@@ -364,8 +388,8 @@ final class SessionPresentationCache {
     /// newer memory copy, so an older snapshot never lands after a newer one.
     private var writeTicket = 0
     private var newestWriteTicket: [StoreKind: Int] = [:]
-    /// When set, encoding and UserDefaults writes run on `writeQueue` and the
-    /// memory copies are authoritative (defaults may briefly lag behind).
+    /// When set, encoding and file writes run on `writeQueue` and the
+    /// memory copies are authoritative (disk may briefly lag behind).
     /// Each queued write stores the memory copy as it is when the write
     /// runs, not as it was when it was queued. The app keeps itself alive
     /// through suspension until the queue drains (see AppState's background
@@ -388,22 +412,7 @@ final class SessionPresentationCache {
         } else if defaults === UserDefaults.standard {
             self.fileStore = SessionPresentationFileStore(root: SessionPresentationFileStore.defaultRoot())
         } else {
-            // A scratch suite (tests): every instance built on the same
-            // defaults shares one temporary directory, keyed by a scope id
-            // kept in that defaults, so a relaunch reads what the previous
-            // instance wrote without touching the app's real store.
-            let scopeKey = "conduit.sessionPresentation.scopeID"
-            let scopeID: String
-            if let existing = defaults.string(forKey: scopeKey) {
-                scopeID = existing
-            } else {
-                scopeID = UUID().uuidString
-                defaults.set(scopeID, forKey: scopeKey)
-            }
-            let root = FileManager.default.temporaryDirectory
-                .appendingPathComponent("SessionPresentationTests", isDirectory: true)
-                .appendingPathComponent(scopeID, isDirectory: true)
-            self.fileStore = SessionPresentationFileStore(root: root)
+            self.fileStore = SessionPresentationFileStore(root: SessionPresentationFileStore.scratchRoot(for: defaults))
         }
         // One-time cleanup of the pre-file UserDefaults blobs.
         SessionPresentationFileStore.removeLegacyDefaults(defaults)

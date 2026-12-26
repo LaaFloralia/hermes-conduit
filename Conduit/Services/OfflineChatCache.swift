@@ -208,6 +208,8 @@ struct OfflineCachedTranscript: Codable, Equatable {
     let title: String
     let savedAt: Date
     let messages: [OfflineCachedMessage]
+    /// Travels atomically with this protected dashboard/profile/session snapshot.
+    var deltaCursor: PersistedTranscriptDeltaCursor? = nil
 }
 
 /// A saved conversation as its scope's index lists it, without its rows.
@@ -569,6 +571,7 @@ final class OfflineChatCacheStore {
         title: String,
         messages: [ChatMessage],
         sessions: [SessionSummary],
+        deltaCursor: PersistedTranscriptDeltaCursor? = nil,
         now: Date = Date()
     ) {
         #if LAA_BUILD
@@ -602,7 +605,11 @@ final class OfflineChatCacheStore {
             return
         }
         #endif
-        let transcript = OfflineCachedTranscript(sessionID: sessionID, title: title, savedAt: now, messages: Array(rows))
+        // A trimmed, filtered or optimistic tail cannot prove the cursor's prefix.
+        let checkpoint = rows.count == messages.count && deltaCursor?.anchors(rows.last?.id) == true
+            ? deltaCursor : nil
+        let transcript = OfflineCachedTranscript(sessionID: sessionID, title: title, savedAt: now,
+                                                 messages: Array(rows), deltaCursor: checkpoint)
         // Its rows land first, so the index never lists a copy that isn't there.
         guard write(transcript, dashboardID: dashboardID, profile: profile) else { return }
         snapshot.transcripts.removeAll { $0.sessionID == sessionID || allIdentities.contains($0.sessionID) }

@@ -3543,6 +3543,7 @@ extension SessionPresentationCacheTests {
             cache.purgeAll()
             defaults.removePersistentDomain(forName: suiteName)
         }
+        XCTAssertNil(defaults.object(forKey: "conduit.sessionPresentation.scopeID"))
         let finalTimestamp = "2024-01-02T10:00:00Z"
         cache.save(
             [ChatMessage(id: "row-1", role: .assistant, content: "Hello", timestamp: "2024-01-01T10:00:00Z")],
