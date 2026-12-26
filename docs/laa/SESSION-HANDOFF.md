@@ -2,9 +2,15 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
-## 2026-12-27｜Hortensia Chat Track B — merged, not a delivery receipt
+## 2026-12-27｜Hortensia Chat Track B — TestFlight and Mac mini delivered
 
-`req_b594f9f8487c` is integrated with Track A at `12d3e31a2` (preflight passed). [Photo and glass review](reviews/chat-photo-track-b-20261226.md). Preserve the unboxed names/times and opaque role labels. Verify the next shared Xcode Cloud build number against the latest upload before starting TestFlight. Only close delivery against a descendant containing this change, with internal group readback, Mac mini signed installation and a passing post gate. The earlier Track A delivery does not cover this patch.
+Track B release sha: f515a1dcaebf44519cd3664540c32eb0ea75024a
+
+`req_b594f9f8487c` integrated with Track A at `12d3e31a2`. The shared release above includes that commit. [Iris review and capture matrix](reviews/chat-liquid-glass-iris-20261225.md). Keep names and times unboxed and role labels opaque.
+
+- `2612261513`: TestFlight `VALID` / `IN_BETA_TESTING`, linked to LAA Internal. The installed Mac mini build matches the signed artifact and its stapled ticket is valid.
+- The 01:22 JST release readback passed (`pre`, `post`, `post.release`, `complete` and `releasable`) for the release SHA above. The mini-only check did not verify MacBook; the earlier auxiliary comparison reported a mismatch.
+- Resolve the receipt by the immutable release SHA under `~/.local/state/laa-app-gate/hortensia/`. Later documentation and unrelated master changes are not part of this build.
 
 ## 2026-12-26｜Chat「接続を再試行」P0/N1根治・Chat写真+Liquid Glass 3点改修・Work複数桁サブエージェント数折り返し解消・Iris Phase 3 R5 PASS（Mac Catalyst）（`fup_eb7db8d507b8` / `req_8a46d2e0247c`, `fup_424c39dc02e7` / `req_550ee673b055`, `req_459e47088bb7`, `req_f6d7f09a5609`）
 
