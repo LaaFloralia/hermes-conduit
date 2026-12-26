@@ -691,6 +691,7 @@ test('Persistent is opt in, participates in the request identity and rejects con
     delegate: { sessionId: 'parent-agent' }, createdAt: new Date().toISOString(),
   } });
   const service = createSessionService({ sessionStore, adapter,
+    now: () => Date.parse('2026-12-28T00:00:00Z'),
     choices: () => ({ profiles, defaultProfile: current.id }), findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
   t.after(() => service.close());
   const launch = patch => service.createSession({ deviceId: 'dev_1', owner: true,

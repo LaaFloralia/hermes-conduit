@@ -14,13 +14,13 @@ import { createRunners } from '../src/flow/runners.mjs';
 
 const BEFORE_WINDOW = Date.parse('2026-12-26T08:48:59Z');
 const IN_WINDOW = Date.parse('2026-12-26T09:00:00Z');
-const AT_END = Date.parse('2026-12-26T15:00:00Z');
+const AT_END = Date.parse('2026-12-26T22:03:18Z');
 const ASTRA_HIGH = 'pi-gpt-6.3-astra-high';
 const ASTRA_XHIGH = 'pi-gpt-6.3-astra-xhigh';
 const WINDOW = {
   enabled: true,
   startsAt: '2026-12-26T08:49:00Z',
-  untilExclusive: '2026-12-26T15:00:00Z',
+  untilExclusive: '2026-12-26T22:03:18Z',
   parentDefault: ASTRA_HIGH,
   parentTrading: ASTRA_XHIGH,
   parentDesign: ASTRA_XHIGH,
@@ -28,7 +28,7 @@ const WINDOW = {
   designReview: ASTRA_XHIGH,
   allowedParents: [ASTRA_HIGH, ASTRA_XHIGH],
   claudePreserved: true,
-  googleImportantParentsOnly: true,
+  astraOnly: true,
   effortMaxForbidden: true,
 };
 
@@ -124,7 +124,7 @@ test('matchesWorkParent and parentChoices allow Astra High/XHigh only inside the
     { id: 'preset-helium-ds1214', preset: true, presetId: 'preset-helium-ds1214', presetParentProfile: 'neon-high' },
   ];
   assert.deepEqual(parentChoices(profiles, { registry, now: IN_WINDOW }).map((p) => p.id), [
-    ASTRA_HIGH, ASTRA_XHIGH, 'neon-high', 'neon-xhigh', 'carbon-high', 'preset-helium-ds1214',
+    ASTRA_HIGH, ASTRA_XHIGH,
   ]);
   assert.deepEqual(parentChoices(profiles, { registry, now: AT_END }).map((p) => p.id), [
     'neon-high', 'neon-xhigh', 'carbon-high', 'preset-helium-ds1214',
@@ -149,6 +149,7 @@ test('planRoute routes automatic Work parents to Astra High/XHigh inside the win
     assert.equal(route.worker, 'pi-opengateway-deepseek-flash-santa-high');
     assert.equal(route.advisor, null);
   }
+  assert.equal(planRoute({ domain: 'routine', tier: 'M' }, { registry, now: IN_WINDOW }).profile, ASTRA_HIGH);
   assert.equal(planRoute({ domain: 'routine', tier: 'S' }, { registry, now: IN_WINDOW }).hold, 'routine_code_only');
 
   // Attached visual/design/studio/3D children and design review go to Astra XHigh, never Claude.
@@ -259,17 +260,19 @@ test('session service keeps Astra parents, blocks automatic Claude with claude_p
 });
 
 test('flow activeFlowParents, routePackageProfile, config, prompts and runners honor the window and expiry', async () => {
-  assert.deepEqual(activeFlowParents({ registry, now: IN_WINDOW }), [ASTRA_HIGH, ASTRA_XHIGH, 'neon-high', 'neon-xhigh']);
+  assert.deepEqual(activeFlowParents({ registry, now: IN_WINDOW }), [ASTRA_HIGH, ASTRA_XHIGH]);
   assert.deepEqual(activeFlowParents({ registry, now: AT_END }), ['neon-high', 'neon-xhigh']);
 
   const activeParents = activeFlowParents({ registry, now: IN_WINDOW });
   assert.equal(routePackageProfile({ title: 'Gazania｜検証', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: IN_WINDOW }).profile, ASTRA_XHIGH);
   assert.equal(routePackageProfile({ title: 'Astrantia｜ロゴとUI刷新', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: IN_WINDOW }).profile, ASTRA_XHIGH);
   assert.equal(routePackageProfile({ title: 'Hortensia｜一覧修正', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: IN_WINDOW }).profile, ASTRA_HIGH);
-  assert.equal(routePackageProfile({ title: 'Hortensia｜一覧修正', profile: 'neon-high' }, { request: { ownerText: 'XHigh' }, allowedProfiles: activeParents, registry, now: IN_WINDOW }).profile, 'neon-xhigh');
-  assert.equal(routePackageProfile({ title: 'Hortensia｜一覧修正', profile: 'carbon-high' }, { allowedProfiles: [...activeParents, 'carbon-high'], registry, now: IN_WINDOW }).profile, 'carbon-high');
-  assert.equal(routePackageProfile({ title: '全面再設計と大規模障害復旧', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: IN_WINDOW }).profile, 'neon-xhigh');
-  assert.equal(routePackageProfile({ title: 'Gazania｜検証', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: AT_END }).profile, 'neon-xhigh');
+  for (const profile of ['neon-high', 'neon-xhigh', 'carbon-high']) {
+    const stale = { request: { ownerText: 'XHigh' }, allowedProfiles: ['neon-high', 'neon-xhigh', 'carbon-high'], registry, now: AT_END - 1 };
+    assert.equal(routePackageProfile({ title: '全面再設計と大規模障害復旧', profile }, stale).profile, ASTRA_HIGH);
+    assert.equal(routePackageProfile({ title: 'Iris UI', profile }, stale).profile, ASTRA_XHIGH);
+  }
+  assert.equal(routePackageProfile({ title: 'Gazania｜検証', profile: 'neon-high' }, { registry, now: AT_END }).profile, 'neon-xhigh');
   assert.equal(routePackageProfile({ title: 'Astrantia｜ロゴとUI刷新', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: AT_END }).profile, 'neon-high');
   assert.equal(routePackageProfile({ title: 'Hortensia｜一覧修正', profile: 'neon-high' }, { allowedProfiles: activeParents, registry, now: AT_END }).profile, 'neon-high');
   assert.ok(!routePackageProfile({ title: 'Hortensia｜一覧修正', profile: 'pi-gpt-6.3-astra-max' }, { allowedProfiles: [...activeParents, 'pi-gpt-6.3-astra-max'], registry, now: IN_WINDOW }).profile.endsWith('-max'));
@@ -281,7 +284,8 @@ test('flow activeFlowParents, routePackageProfile, config, prompts and runners h
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'neon-xhigh' },
   };
   const activeCfg = validateFlowConfig(raw, { apiOverride: false, claudeMax: true, registry, now: IN_WINDOW });
-  assert.deepEqual(activeCfg.implementation.allowedProfiles, [ASTRA_HIGH, ASTRA_XHIGH, 'neon-high', 'neon-xhigh']);
+  assert.deepEqual(activeCfg.implementation.allowedProfiles, [ASTRA_HIGH, ASTRA_XHIGH]);
+  assert.equal(activeCfg.implementation.defaultProfile, ASTRA_HIGH);
   const expiredCfg = validateFlowConfig(raw, { apiOverride: false, claudeMax: true, registry, now: AT_END });
   assert.deepEqual(expiredCfg.implementation.allowedProfiles, ['neon-high', 'neon-xhigh']);
   assert.throws(() => validateFlowConfig({ ...raw, implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high', 'pi-gpt-6.3-astra-max'] } }, { apiOverride: false, registry, now: IN_WINDOW }), /implementation_allowedProfiles_invalid/);
@@ -289,7 +293,7 @@ test('flow activeFlowParents, routePackageProfile, config, prompts and runners h
 
   const flow = { id: 'flw_window', size: 'M', risk: [], request: { title: 'テスト要件', details: '詳細', repo: null }, staff: [] };
   const activeAdv = advisorTask({ flow, config: { ...activeCfg, registry, now: IN_WINDOW } });
-  assert.ok(activeAdv.prompt.includes(`${ASTRA_HIGH}, ${ASTRA_XHIGH}, neon-high, neon-xhigh`));
+  assert.ok(activeAdv.prompt.includes(`${ASTRA_HIGH}, ${ASTRA_XHIGH}. Default`));
   assert.ok(activeAdv.prompt.includes('Default pi-gpt-6.3-astra-high'));
   const expiredAdv = advisorTask({ flow, config: { ...expiredCfg, registry, now: AT_END } });
   assert.ok(expiredAdv.prompt.includes('neon-high, neon-xhigh. Default neon-high'));
@@ -300,7 +304,7 @@ test('flow activeFlowParents, routePackageProfile, config, prompts and runners h
     design: { summary: 's' }, requirement: { title: 't', acceptance: [] },
     config: { ...activeCfg, registry, now: IN_WINDOW },
   });
-  assert.ok(activeBrief.prompt.includes('Keep the assigned parent (Astra or Neon)'));
+  assert.ok(activeBrief.prompt.includes('Keep the assigned Astra parent'));
   const expiredBrief = packageTask({
     pkg: { id: 'wp1', profile: 'neon-high', title: 'テスト', prompt: 'do', repo: null, owns: [], after: [], purpose: 'p', completion: 'c', scope: 's', verification: 'v' },
     design: { summary: 's' }, requirement: { title: 't', acceptance: [] },
@@ -315,6 +319,7 @@ test('flow activeFlowParents, routePackageProfile, config, prompts and runners h
   const activeRunners = createRunners({ config, sessions, models: () => registry, now: () => IN_WINDOW });
   const started = await activeRunners.startSession({ requestId: 'r1', projectId: 'p1', profile: ASTRA_HIGH, name: 'n', task });
   assert.equal(started.session.profile, ASTRA_HIGH);
+  await assert.rejects(activeRunners.startSession({ requestId: 'pin', projectId: 'p1', profile: 'neon-high', name: 'n', task }), /model_choice_invalid/);
   const expiredRunners = createRunners({ config, sessions, models: () => registry, now: () => AT_END });
   await assert.rejects(expiredRunners.startSession({ requestId: 'r2', projectId: 'p1', profile: ASTRA_HIGH, name: 'n', task }), /model_choice_invalid/);
 });

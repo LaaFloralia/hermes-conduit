@@ -24,6 +24,7 @@ import { createFlowStore } from '../src/flow/store.mjs';
 
 const P = 'prj_aaaaaaaaaaaa';
 const T0 = Date.parse('2026-11-28T09:00:00.000Z');
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 const MONET = { kind: 'monet' };
 const ROSTER = `roles:
   - id: cto
@@ -973,7 +974,7 @@ test('API override affects the adviser but never the package prompt or dispatch'
     ['wp2', 'neon-high'],
     ['wp3', 'neon-high'],
   ]);
-  const promptText = advisorTask({ flow: { ...dispatched, size: 'M', risk: [] }, config: cfg }).prompt;
+  const promptText = advisorTask({ flow: { ...dispatched, size: 'M', risk: [] }, config: { ...cfg, now: AFTER_WINDOW } }).prompt;
   assert.ok(promptText.includes('neon-high, neon-xhigh. Default neon-high'));
 });
 

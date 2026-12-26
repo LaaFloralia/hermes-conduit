@@ -1,4 +1,4 @@
-import { parentChoices, validParentPreset } from './work-parents.mjs';
+import { astraParentWindow, parentChoices, validParentPreset } from './work-parents.mjs';
 // /v1/session-options — the model/effort choices the app offers for a new
 // session, read from the HQ model table (hq/harness/models.json) that
 // laa-personal-agent resolves profiles against. Reading the same file keeps the
@@ -113,7 +113,7 @@ function pickerDisplayLabel(provider, modelId, label) {
   // The same Ultra account has independent Antigravity and third-party
   // allowances. Keep the distinction in the title used by installed clients.
   if (provider === 'antigravity' && (modelId === 'claude-opus-5-5' || modelId === 'claude-opus-5-6')) return label + '（Google AI Ultra）';
-  if (modelId === 'gemini-4-neon' || modelId === 'gemini-helium') {
+  if (modelId === 'gemini-4-neon' || modelId === 'gemini-4-carbon' || modelId === 'gemini-helium') {
     if (provider === 'pi-google') return `${label}（Pi月間枠）`;
   }
   if (provider === 'devin-cloud') {
@@ -440,9 +440,20 @@ function pickerOptions(table, availability) {
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(allModels.flatMap((row) => [row.harnessId, row.fastHarness]));
   // Models and switchProfiles also supply running-session efforts and Chat. Narrow only launch choices.
-  const parents = parentChoices(published, { registry: table });
-  const effectiveDefault = parents.find(p => p.id === 'neon-high' && p.available !== false)?.id ?? null;
-  const result = { profiles: parents, switchProfiles: published,
+  const now = Date.now();
+  const parents = parentChoices(published, { registry: table, now });
+  const preferred = astraParentWindow(table, now)?.parentDefault ?? 'neon-high';
+  const effectiveDefault = parents.find(p => p.id === preferred && p.available !== false)?.id ?? null;
+  // Visibility is not admission. Exclude switch-only aliases and never mutate the
+  // provider state used by existing sessions, Chat or attached workers.
+  const visible = new Set(allModels.filter(m => m.surfaces.includes('session')).flatMap(m => m.profiles));
+  const admitted = new Set(parents.map(p => p.id));
+  const removed = new Set(['opencode', 'pi-opencode', 'pi-opencode-go', 'opencode-go', 'pi-deepinfra', 'pi-fireworks']);
+  const pickerProfiles = published.filter(p => visible.has(p.id) && !removed.has(p.provider)).map(p => admitted.has(p.id) ? p : {
+    ...p, available: false, unavailableReason: p.unavailableReason ?? '新規Workの親には使用できません',
+    usageNote: p.usageNote ?? '新規Workの親には使用できません',
+  });
+  const result = { profiles: parents, pickerProfiles, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',
     harnesses: validDefault ? harnesses.filter((row) => usedHarnesses.has(row.id)) : [], models: validDefault ? allModels : [],
     chat: { harnesses: validDefault && chatModels.size ? [chatHarness] : [], models: validDefault ? [...chatModels.values()] : [] } };

@@ -4,7 +4,8 @@
 // Workspace roots default to an empty directory inside the throwaway state, so
 // a test run never scans the developer's real ~/dev or ~/.paseo.
 
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readModelsRegistry } from '../src/sessions/options.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_SCOPES, IDEMPOTENCY_RETENTION_MS, PAIRING_TTL_MS, STUDIO_SCOPES } from '../src/config.mjs';
@@ -22,6 +23,19 @@ export async function startBridge({ now, testEndpoints = true, drive = null, wor
   const workspaceRoots = workspace?.roots ?? [join(dir, 'workspaces')];
   for (const root of workspaceRoots) mkdirSync(root, { recursive: true });
   const refsService = typeof refs === 'function' ? refs(stateDir) : refs;
+  // Default integration fixtures use standing routes, never the host's incident
+  // window. Preserve explicit registry fixtures (including active-window tests).
+  if (sessions && !sessions.modelsFile && !sessions.options?.registry) {
+    const table = readModelsRegistry();
+    if (table?.dispatch?.astraParentWindow) {
+      table.dispatch.astraParentWindow.enabled = false;
+      const modelsFile = join(dir, 'standing-models.json');
+      writeFileSync(modelsFile, JSON.stringify(table), { mode: 0o600 });
+      const options = sessions.options;
+      sessions = { ...sessions, modelsFile };
+      if (options) sessions.options = Object.assign((...args) => options(...args), options, { registry: () => table });
+    }
+  }
   const routeOptions = {
     supervisorFile: supervisorFile?.(dir),
     workspaces: { ...(workspace ?? {}), roots: workspaceRoots },

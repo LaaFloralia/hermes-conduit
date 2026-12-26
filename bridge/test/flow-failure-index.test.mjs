@@ -26,6 +26,7 @@ import { runChecks } from '../src/verify/laa-verify.mjs';
 
 const P = 'prj_aaaaaaaaaaaa';
 const T0 = Date.parse('2026-12-06T01:00:00.000Z'); // 10:00 JST
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 const MONET = { kind: 'monet' };
 const ROSTER = `roles:
   - id: cto
@@ -354,7 +355,7 @@ test('failure index aggregation: 6 distinct exit=127/126/spawn signatures across
 
 test('config guards (d3): shipped defaults are disabled with fixed limits; overrides exceeding limits are clamped to shipped values', (t) => {
   const dir = dirFor(t);
-  const shipped = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
+  const shipped = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, now: AFTER_WINDOW });
   assert.equal(shipped.maxRunningPackages, 5);
   assert.equal(shipped.maxRework, 2);
   assert.deepEqual(shipped.guards, {
@@ -374,7 +375,7 @@ test('config guards (d3): shipped defaults are disabled with fixed limits; overr
       limits: { maxRunningPackages: 40, maxRework: 9, maxWaitMinutes: 999, scope: 'repo-wide', permissions: 'elevated' },
     },
   }));
-  const clamped = loadFlowConfig({ file, apiOverride: false });
+  const clamped = loadFlowConfig({ file, apiOverride: false, now: AFTER_WINDOW });
   assert.deepEqual(clamped.problems, []);
   assert.equal(clamped.maxRunningPackages, 5);
   assert.equal(clamped.maxRework, 2);
@@ -393,13 +394,13 @@ test('config guards (d3): shipped defaults are disabled with fixed limits; overr
 
   // Lowering limits below shipped ceiling still works.
   writeFileSync(file, JSON.stringify({ maxRunningPackages: 2, maxRework: 1, guards: { limits: { maxWaitMinutes: 20 } } }));
-  const lowered = loadFlowConfig({ file, apiOverride: false });
+  const lowered = loadFlowConfig({ file, apiOverride: false, now: AFTER_WINDOW });
   assert.equal(lowered.maxRunningPackages, 2);
   assert.equal(lowered.maxRework, 1);
   assert.equal(lowered.guards.limits.maxWaitMinutes, 20);
 
   // Unknown guards key is rejected by validateFlowConfig.
-  assert.throws(() => validateFlowConfig({ ...shipped, guards: { unknownFlag: true } }, { apiOverride: false }), /unknown_guards_key/);
+  assert.throws(() => validateFlowConfig({ ...shipped, guards: { unknownFlag: true } }, { apiOverride: false, now: AFTER_WINDOW }), /unknown_guards_key/);
 
   // Runtime/model clamping helper never raises limits.
   assert.deepEqual(clampFlowLimits({ maxRunningPackages: 40, maxRework: 99, maxWaitMinutes: 500, scope: 'all', permissions: 'root' }), {
@@ -422,7 +423,7 @@ test('pipeline integration: failureIndex injects known failures on dispatch/rewo
     staff: { rosterFile: join(dir, 'roster.yaml') },
     guards: { failureIndex: { enabled: true } },
   }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false, now: AFTER_WINDOW });
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   projects.mutate((all) => {
     all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] };
@@ -560,7 +561,7 @@ test('pipeline laa-verify gate: records failure and blocks identical mechanical 
     staff: { rosterFile: join(dir, 'roster.yaml') },
     guards: { failureIndex: { enabled: true } },
   }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false, now: AFTER_WINDOW });
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   projects.mutate((all) => {
     all[P] = { id: P, name: '案件V', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] };

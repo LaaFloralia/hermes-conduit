@@ -210,7 +210,7 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
   if (!isChild && !advising) {
     if (domain === 'routine') {
       if (tier === 'S' || hardTask) return { hold: tier === 'S' ? 'routine_code_only' : 'routine_parent_review', worker: null, advisor: null };
-      return { profile: 'neon-high', fallback: null, worker: null, advisor: null };
+      return { profile: astraWindow ? windowParent('parentDefault', ASTRA) : 'neon-high', fallback: null, worker: null, advisor: null };
     }
     if (astraWindow) {
       const trading = domain === 'trading';

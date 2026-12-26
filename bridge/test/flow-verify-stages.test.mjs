@@ -18,6 +18,7 @@ import { runChecks } from '../src/verify/laa-verify.mjs';
 
 const P = 'prj_aaaaaaaaaaaa';
 const T0 = Date.parse('2026-12-06T01:00:00.000Z');
+const AFTER_WINDOW = Date.parse('2026-12-27T00:00:00Z');
 const MONET = { kind: 'monet' };
 const ROSTER = `roles:
   - id: cto
@@ -268,7 +269,7 @@ test('pipeline integration: multiStageVerify hands back laa-verify stage1 pass, 
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'hydrogen-high' },
     guards: { failureIndex: { enabled: true }, multiStageVerify: { enabled: true } },
   }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), apiOverride: false, now: AFTER_WINDOW });
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   projects.mutate((all) => {
     all[P] = { id: P, name: '案件M', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] };

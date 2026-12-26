@@ -437,6 +437,10 @@ struct LAAWorkSessionOptions: Decodable {
                     && model == "preset:uncensored-abliterated" && manual == true && uncensored == true
                     && nonConfidential == true && presetParentProfile == "pi-deepseek-1214-abliterated-fast-high"
             }
+            if provider == "pi" {
+                return model == "gpt-6.3-astra" && ["high", "xhigh"].contains(effort)
+                    && id == "pi-" + model + "-" + effort && preset != true && uncensored != true
+            }
             guard provider == "antigravity", uncensored != true else { return false }
             switch id {
             case "neon-high", "neon-xhigh": return model == "gemini-4-neon" && id == "neon-" + effort
@@ -492,6 +496,8 @@ struct LAAWorkSessionOptions: Decodable {
     /// be asked; the profiles then stand in.
     var efforts: [ModelEfforts]? = nil
     var switchProfiles: [Profile]? = nil
+    /// The Session catalog includes disabled rows. Only `profiles` grants launch eligibility.
+    var pickerProfiles: [Profile]? = nil
     /// The picker's harnesses and models, absent from a Bridge before D-23:
     /// the profiles' providers then stand in for the harnesses.
     var harnesses: [Harness]? = nil
@@ -518,7 +524,14 @@ struct LAAWorkSessionOptions: Decodable {
     var chat: Chat? = nil
     func parentOptions(projectDefault: Bool = false) -> Self {
         let parents = profiles.filter { $0.eligibleWorkParent && (!projectDefault || $0.uncensored != true) }
-        return Self(profiles: parents, defaultProfile: parents.first { $0.id == "neon-high" }?.id,
+        let preferred = parents.first { $0.id == defaultProfile && $0.available != false }
+        let fallback = parents.first { $0.id == "neon-high" && $0.available != false }
+        var rows = parents
+        if !projectDefault, let pickerProfiles {
+            let ids = Set(parents.map(\.id))
+            rows += pickerProfiles.filter { !ids.contains($0.id) && $0.available == false }
+        }
+        return Self(profiles: rows, defaultProfile: (preferred ?? fallback)?.id,
                     defaultMode: defaultMode, efforts: efforts, harnesses: harnesses, models: models, chat: chat)
     }
     var switchingOptions: Self {

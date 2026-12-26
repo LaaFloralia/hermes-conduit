@@ -110,6 +110,26 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertEqual(byProvider["opencode-go"]?.map(\.nonConfidential), [true])
     }
 
+    func testSessionCatalogRowsStayVisibleWithoutGrantingParentPermission() {
+        let astra = profile("pi-gpt-6.3-astra-high", "pi", "gpt-6.3-astra", "Astra", "high")
+        let disabled = [
+            ("antigravity", "gemini-4-neon"), ("pi-google", "gemini-4-neon"), ("pi-google", "gemini-4-carbon"),
+            ("pi-opengateway", "deepseek/deepseek-v4.1-flash-santa"), ("claude", "claude-opus-5-6"),
+            ("pi-claude-api", "claude-opus-5-6"), ("devin-cloud", "devin-cloud")
+        ].map { provider, model in
+            profile(provider + model, provider, model, model, "high", available: false)
+        }
+        var options = LAAWorkSessionOptions(profiles: [astra], defaultProfile: astra.id, defaultMode: "bypass")
+        options.pickerProfiles = [astra] + disabled
+        let sheet = options.parentOptions()
+        let models = LAAWorkModelSelection.models(sheet)
+        XCTAssertEqual(models.count, disabled.count + 1)
+        XCTAssertEqual(models.filter(\.available).map(\.provider), ["pi"])
+        XCTAssertEqual(LAAWorkModelSelection.initialDefaultProfile(in: sheet, last: nil).profile, astra.id)
+        XCTAssertEqual(options.parentOptions(projectDefault: true).profiles, [astra])
+        XCTAssertEqual(options.switchingOptions.profiles, [astra])
+    }
+
     func testNewParentOptionsRejectStaleBindingsAndKeepRunningSwitches() throws {
         let json = #"""
         {"profiles":[
