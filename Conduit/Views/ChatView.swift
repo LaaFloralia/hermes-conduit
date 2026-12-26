@@ -1924,7 +1924,7 @@ struct UserBubble: View {
     @Environment(\.laaSenderContinues) private var continuesRun
     @Environment(\.chatRowActions) private var laaRowActions
     @Environment(\.chatRowState) private var laaRowState
-    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaNeedsReadingPlate) private var platedActions
 
     var body: some View {
         // The owner's turn in the shared transcript (LAATranscript), as in Work.
@@ -1974,8 +1974,8 @@ struct UserBubble: View {
                         agentName: agentName
                     )
 #if LAA_BUILD
-                    .padding(.top, bubble == .glass ? 4 : -12)
-                    .padding(.bottom, bubble == .glass ? 4 : 0)
+                    .padding(.top, platedActions ? LAASpace.s4 : -LAASpace.s12)
+                    .padding(.bottom, platedActions ? LAASpace.s4 : 0)
                     .zIndex(1)
 #endif
                 }
@@ -3493,7 +3493,7 @@ struct AssistantBubble: View {
     @State private var showsTapback = false
 #if LAA_BUILD
     @Environment(\.laaSenderContinues) private var continuesRun
-    @Environment(\.laaBubble) private var bubble
+    @Environment(\.laaNeedsReadingPlate) private var platedActions
 #endif
 
     var body: some View {
@@ -3617,8 +3617,8 @@ struct AssistantBubble: View {
                 canStamp: rowState.canReact(to: message),
                 onToggle: { emoji in Task { await appState.react(to: message.id, with: emoji) } }
             )
-            .padding(.top, bubble == .glass ? 2 : 0)
-            .padding(.bottom, bubble == .glass ? 4 : 0)
+            .padding(.top, platedActions ? 2 : 0)
+            .padding(.bottom, platedActions ? LAASpace.s4 : 0)
             .zIndex(1)
 #else
             if !message.reactions.isEmpty {
