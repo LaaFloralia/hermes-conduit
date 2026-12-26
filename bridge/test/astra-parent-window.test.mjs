@@ -22,6 +22,7 @@ const WINDOW = {
   startsAt: '2026-12-26T08:49:00Z',
   untilExclusive: '2026-12-26T22:05:00Z',
   parentDefault: ASTRA_HIGH,
+  parentLarge: ASTRA_XHIGH,
   parentTrading: ASTRA_XHIGH,
   parentDesign: ASTRA_XHIGH,
   designSpecialist: ASTRA_XHIGH,
@@ -129,6 +130,19 @@ test('matchesWorkParent and parentChoices allow Astra High/XHigh only inside the
   assert.deepEqual(parentChoices(profiles, { registry, now: AT_END }).map((p) => p.id), [
     'neon-high', 'neon-xhigh', 'carbon-high', 'preset-helium-ds1214',
   ]);
+});
+
+test('without an explicit large override, even critical non-design work stays High until Ultra reset', () => {
+  const standard = structuredClone(registry);
+  const window = standard.dispatch.astraParentWindow;
+  delete window.parentLarge;
+  window.untilExclusive = '2026-12-26T22:03:18Z';
+  const opts = { registry: standard, now: Date.parse(window.untilExclusive) - 1 };
+  for (const tier of ['L', 'Hard', 'Critical']) {
+    assert.equal(planRoute({ tier, domain: 'implementation' }, opts).profile, ASTRA_HIGH);
+  }
+  assert.equal(routePackageProfile({ title: 'backend' }, { ...opts, size: 'XL' }).profile, ASTRA_HIGH);
+  assert.equal(astraParentWindow(standard, opts.now + 1), null);
 });
 
 test('planRoute routes automatic Work parents to Astra High/XHigh inside the window and reverts at expiry', () => {

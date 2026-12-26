@@ -217,7 +217,7 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
       const design = domain === 'design' || studio || threeD;
       const profile = trading ? windowParent('parentTrading', ASTRA_XHIGH)
         : design ? windowParent('parentDesign', ASTRA_XHIGH)
-        : tier === 'L' || hardTask ? windowParent('parentLarge', ASTRA_XHIGH)
+        : (tier === 'L' || hardTask) && astraWindow.parentLarge ? windowParent('parentLarge', ASTRA)
         : windowParent('parentDefault', ASTRA);
       return { profile, fallback: null, worker: pickDs('high'), advisor: null };
     }

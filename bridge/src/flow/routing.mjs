@@ -39,7 +39,8 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   if (window) {
     // Saved proposals and stale allowedProfiles cannot override the live window.
     const large = ['L', 'LARGE', 'XL', 'APEX'].includes(String(size ?? request.size).trim().toUpperCase());
-    const profile = (trading || design || large) ? astraXhigh : astraHigh;
+    // Size alone cannot grant XHigh unless the active registry explicitly says so.
+    const profile = (trading || design || (large && window.parentLarge === astraXhigh)) ? astraXhigh : astraHigh;
     const rule = profile === from ? null : 'astra_parent_window';
     return { profile, rule, from };
   }
