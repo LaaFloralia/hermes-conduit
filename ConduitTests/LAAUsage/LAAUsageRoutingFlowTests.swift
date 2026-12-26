@@ -1,6 +1,8 @@
 #if LAA_BUILD
 import Foundation
 import LAAKit
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Conduit
 
@@ -189,6 +191,31 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         let pipeline = LAAUsageRoutingModel.buildPipeline(items: [], priority: priority, now: now)
         XCTAssertEqual(pipeline.allNodes.map(\.mark), [.unread, .unread, .unread, .unread])
         XCTAssertEqual(pipeline.allNodes.map(\.stateLabel), ["Unread", "Unread", "Unread", "Unread"])
+    }
+
+    func testRoutingHeaderFitsWithoutCompressingTheLegend() {
+        let pipeline = LAAUsageRoutingModel.buildPipeline(items: [], priority: nil, now: now)
+        let flow = LAAUsageRoutingFlowView(pipeline: pipeline, selectedNodeID: .constant(nil))
+        let scale = LAAType.platformScale
+        func measure(_ width: CGFloat, _ type: DynamicTypeSize = .large) -> CGSize {
+            let header = flow.headerRow
+                .padding(.horizontal, LAASpacing.x5)
+                .environment(\.dynamicTypeSize, type)
+            let host = UIHostingController(rootView: header)
+            let proposal = CGSize(width: width * scale, height: 844 * scale)
+            let size = host.sizeThatFits(in: proposal)
+            XCTAssertLessThanOrEqual(size.width, proposal.width + 1)
+            return size
+        }
+
+        // The snapshot's desktop column caps at 760pt. Compare against the natural
+        // line height instead of hardcoding font metrics or a device breakpoint.
+        let desktop = measure(760)
+        let phone = measure(390)
+        XCTAssertGreaterThan(desktop.height, 0)
+        XCTAssertEqual(measure(440).height, desktop.height, accuracy: 1)
+        XCTAssertEqual(phone.height, 2 * desktop.height + LAASpace.s4, accuracy: 2)
+        XCTAssertGreaterThan(measure(390, .accessibility5).height, phone.height)
     }
 
     func testDiamondForksFromPrimaryAndMergesIntoReview() {

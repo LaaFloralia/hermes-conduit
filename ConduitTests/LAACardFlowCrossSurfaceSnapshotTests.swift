@@ -219,6 +219,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         try capture(makeView(.design), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "usage-1280-light")
         try capture(makeView(.design), size: CGSize(width: 1280, height: 800), desktop: true, style: .dark, name: "usage-1280-dark")
         try capture(makeView(.design), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .accessibility2, name: "usage-390-largetext")
+        try capture(makeView(.design), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .accessibility5, name: "usage-390-ax5")
         try capture(makeView(.primary), size: CGSize(width: 390, height: 844), desktop: false, style: .light, name: "usage-390-orchestrator")
         try capture(makeView(.primary), size: CGSize(width: 440, height: 956), desktop: false, style: .dark, name: "usage-440-orchestrator")
         try capture(makeView(.primary), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "usage-1280-orchestrator")
