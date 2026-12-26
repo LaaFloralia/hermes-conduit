@@ -255,7 +255,8 @@ function pickerOptions(table, availability) {
         ...(declaredNonCommercial ? { nonCommercial: true } : {}),
         ...(nonConfidential ? { nonConfidential: true } : (mandatoryPiGoogle && provider === 'pi-google') ? { nonConfidential: false } : {}),
         ...(provider === 'pi' ? { onHold: false } : {}),
-        ...(metered ? { manual: true, metered: true } : (provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
+        // Picker permission is about roots, not automatic attached-worker admission.
+        ...(metered ? { manual: true, metered: true } : (agy3p || provider === 'dsh' || manualOptIn || profile.manual === true || isOrchestrator) ? { manual: true, metered: false } : {}) },
       availability?.(provider) ?? null));
       efforts.add(effort);
     }
