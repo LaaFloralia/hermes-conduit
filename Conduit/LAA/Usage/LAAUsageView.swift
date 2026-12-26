@@ -388,11 +388,7 @@ struct LAAUsageView: View {
         }
     }
 
-    /// Bottom-placed collapsed-by-default disclosure holding cancelling/held
-    /// services (Claude Ultra, ChatGPT (Pi), OpenCode, Claude API, Refuseless)
-    /// without cluttering active usage. A held service the feed no longer
-    /// lists (ChatGPT (Pi) and Refuseless stopped reading, 2026-12-11) has no
-    /// card: it would only ever say 「未取得」.
+    /// Only show held services still listed in the feed.
     @ViewBuilder private var onHoldServices: some View {
         let items = state.usage.value ?? []
         let heldSlots = LAAUsageCardModel.listedOnHoldSlots(items)

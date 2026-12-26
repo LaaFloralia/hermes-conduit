@@ -61,10 +61,13 @@ final class LAAModelCatalogTests: XCTestCase {
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "laa-pi", model: "deepseek-v4.1-flash-fast"))
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-opencode-go", model: "deepseek-v4.1-flash"))
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "opencode-go", model: "deepseek-v4.1-flash"))
-        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
+        for provider in ["pi-deepinfra", "deepinfra", "custom:pi-opencode-free", "opencode-zen-free"] {
+            XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(explicitFlag: false, provider: provider, model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
+        }
+        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-opengateway", model: "deepseek/deepseek-v4.1-flash-santa"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-fireworks", model: "accounts/fireworks/models/deepseek-v4p1-flash-1214"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-fireworks", model: "accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast"))
-        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "opencode-free", model: "deepseek-v4.1-flash-free"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "opencode-free", model: "deepseek-v4.1-flash-free"))
     }
 
     func testDeepInfraAndFireworksDS1214ParityInSessionAndChatSelection() {
@@ -515,13 +518,12 @@ final class LAAModelCatalogTests: XCTestCase {
         ] {
             XCTAssertTrue(LAAModelFilter.isHiddenByPolicy(model: model, provider: provider), "\(provider)/\(model) must stay hidden")
         }
-        // OpenCode Go stays On Hold (not hidden by the filter, folded into the On Hold disclosure).
+        // Historical IDs remain readable, but the picker skips cancelled choices.
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-v4.1-flash", provider: "pi-opencode-go"))
         XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-opencode-go", model: "deepseek-v4.1-flash"))
-        // DeepInfra / Fireworks DS1214 remain active manual routes (existing parity policy).
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "deepseek-ai/DeepSeek-V4.1-Flash-1214", provider: "pi-deepinfra"))
         XCTAssertFalse(LAAModelFilter.isHiddenByPolicy(model: "accounts/fireworks/models/deepseek-v4p1-flash-1214", provider: "pi-fireworks"))
-        XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
+        XCTAssertTrue(LAAOnHoldPolicy.isHeldModel(provider: "pi-deepinfra", model: "deepseek-ai/DeepSeek-V4.1-Flash-1214"))
         XCTAssertFalse(LAAOnHoldPolicy.isHeldModel(provider: "pi-fireworks", model: "accounts/fireworks/models/deepseek-v4p1-flash-1214"))
 
         // Work picker: devin-cloud-high and pi-opengateway Santa/Eco are listed, selectable, and never auto-default.

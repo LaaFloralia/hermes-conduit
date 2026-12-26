@@ -309,8 +309,6 @@ struct LAAPaymentGlyph: Equatable, Sendable {
             return .init(iconKey: "slack", assetName: "LAASlackMark", symbol: "number", usesAccent: false)
         case "devin":
             return .init(iconKey: "devin", assetName: "LAADevinMark", symbol: "cpu.fill", usesAccent: false)
-        case "opencode":
-            return .init(iconKey: "opencode", assetName: nil, symbol: "terminal.fill", usesAccent: true)
         default:
             return .init(iconKey: "creditcard", assetName: nil, symbol: "creditcard", usesAccent: false)
         }
@@ -332,7 +330,6 @@ struct LAAPaymentGlyph: Equatable, Sendable {
             ("google", ["google", "workspace", "ultra"]),
             ("youtube", ["youtube"]),
             ("github", ["github"]),
-            ("opencode", ["opencode"]),
             ("x", ["x.com", "twitter", "x premium", "xプレミアム"]),
             ("spotify", ["spotify"]),
             ("apple", ["apple", "icloud"]),
@@ -451,12 +448,12 @@ enum LAATodayPaymentsEngine {
 
     /// Defense-in-depth client filter matching Bridge `isHiddenCancellingPayment` (fup_d1124ca84cf3):
     /// hides Devin Pro, Framer F1, and cancelled plans from active display.
-    /// OpenCode Go was re-enabled per owner directive req_03244cc7f070 (2026-12-16).
     static func isHiddenCancellingService(_ item: LAARecurringPayment) -> Bool {
         let lowerID = item.id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if hiddenCancellingIDs.contains(lowerID) { return true }
         let hay = "\(lowerID) \(item.name) \(item.plan)".lowercased()
-        if hay.contains("devin") || hay.contains("framer f1") || hay.contains("framer-f1") {
+        if hay.contains("opencode") || hay.contains("deepinfra")
+            || hay.contains("devin") || hay.contains("framer f1") || hay.contains("framer-f1") {
             return true
         }
         let planOrNote = "\(item.plan) \(item.note)".lowercased()

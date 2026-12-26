@@ -688,7 +688,7 @@ test('pi-google pool status rejects invalid poolState as unavailable without lea
   assert.equal(item.detail, undefined);
 });
 
-test('Grok Bot and Build share one weekly meter; retired sources remain excluded', async (t) => {
+test('Grok Bot and Build share one weekly meter; cancelled OpenCode/DeepInfra stay absent', async (t) => {
   const payload = feed();
   payload.providers.push({
     id: 'deepinfra',
@@ -712,13 +712,29 @@ test('Grok Bot and Build share one weekly meter; retired sources remain excluded
   const res = await api.request('/v1/usage', { token });
   assert.equal(res.status, 200);
   const { items } = res.body.data;
-  assert.equal(items.some(row => /^provider\.(deepinfra|opencode-go)\./.test(row.id)), false);
+  const cancelled = (row) => /^provider\.(?:pi-)?(?:deepinfra|opencode)/.test(row.id);
+  assert.equal(items.some(cancelled), false);
   const shared = items.filter(row => row.id === 'provider.grok-bot.quota');
   assert.equal(shared.length, 1);
   assertItemShape(shared[0], 'grok-bot');
   assert.equal(shared[0].value, 27.5);
   assert.equal(shared[0].detail.windows.length, 1);
   assert.equal(shared[0].detail.windows[0].resetsAt, resetsAt);
+
+  const unavailablePayload = feed();
+  unavailablePayload.providers.push({
+    id: 'deepinfra',
+    name: 'DeepInfra',
+    kind: 'balance',
+    available: false,
+    reason: 'stale_snapshot',
+  });
+  const apiDown = await bridgeWithFeed(unavailablePayload);
+  t.after(() => apiDown.close());
+  const tokenDown = await apiDown.token(usageRead.scopes);
+  const resDown = await apiDown.request('/v1/usage', { token: tokenDown });
+  assert.equal(resDown.status, 200);
+  assert.equal(resDown.body.data.items.some(cancelled), false);
 });
 
 test('ordinary GET /v1/usage is non-blocking SWR under a 2000ms retained probe; ?refresh=1 awaits bounded refresh', async (t) => {

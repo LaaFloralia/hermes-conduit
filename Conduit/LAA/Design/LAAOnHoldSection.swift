@@ -9,12 +9,17 @@ enum LAAHeldServicesCopy {
     static let sectionTitle = "On Hold"
 }
 
-/// Canonical held-service classification shared across Usage and Chat/Session
-/// model pickers (Claude API On Hold in Usage; OpenCode Go On Hold in Model
-/// Selection since 2026-12-18 and removed from Usage On Hold on 2026-12-20;
-/// DeepInfra and Fireworks DS1214 active; Refuseless API / DS1214 Abliterated
-/// active in manual Session and Monet(無検閲) pickers).
+/// Shared by Usage and the Chat/Session model pickers.
 enum LAAOnHoldPolicy {
+    /// Stale feeds and picker snapshots can outlive the contract.
+    static func isCancelledProvider(_ provider: String) -> Bool {
+        let id = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .replacingOccurrences(of: "custom:", with: "")
+        let base = id.hasPrefix("pi-") ? id.dropFirst(3) : id[...]
+        return base == "opencode" || base.hasPrefix("opencode-")
+            || base == "deepinfra" || base.hasPrefix("deepinfra-")
+    }
+
     /// Usage card provider IDs placed inside the bottom collapsed `On Hold` section.
     static let heldUsageProviders: Set<String> = [
         "claude-api",
@@ -24,8 +29,7 @@ enum LAAOnHoldPolicy {
         heldUsageProviders.contains(provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     }
 
-    /// True when a Chat or Session model choice belongs in the bottom collapsed
-    /// `On Hold` disclosure (OpenCode Go since 2026-12-18, legacy non-Pi Codex, or retired Refuseless routes).
+    /// Chat and Session pickers exclude held choices from their active lists.
     static func isHeldModel(
         explicitFlag: Bool? = nil,
         provider: String?,
@@ -38,23 +42,17 @@ enum LAAOnHoldPolicy {
             .replacingOccurrences(of: "custom:", with: "")
         let normalizedModel = model.map(LAAModelFilter.normalizeKey) ?? ""
 
-        // Retired DSH Refuseless and On Hold OpenCode Go routes stay in On Hold (owner, 2026-12-18).
-        if cleanProvider == "dsh-refuseless"
-            || cleanProvider == "pi-opencode-go"
-            || cleanProvider == "opencode-go"
+        // Ignore stale active flags for cancelled routes.
+        if isCancelledProvider(cleanProvider)
+            || cleanProvider == "dsh-refuseless"
             || cleanProvider == "dsh"
             || cleanProvider == "laa-dsh" {
             return true
         }
 
-        // Active ChatGPT Pro (Pi), DeepInfra direct (pi-deepinfra), Fireworks Nexus (pi-fireworks),
-        // Colab Pi, OpenCode Free, and Refuseless API (DS1214 Abliterated) routes are never On Hold.
         if cleanProvider == "pi"
-            || cleanProvider == "pi-deepinfra"
-            || cleanProvider == "deepinfra"
             || cleanProvider == "pi-fireworks"
             || cleanProvider == "fireworks"
-            || cleanProvider == "opencode-free"
             || cleanProvider == "laa-monet-uncensored"
             || cleanProvider == "pi-colab-llm"
             || cleanProvider == "pi-refuseless"
@@ -63,7 +61,6 @@ enum LAAOnHoldPolicy {
             || normalizedModel == "deepseek-v4-1-flash-1214"
             || normalizedModel == "deepseek-v4p1-flash-1214"
             || normalizedModel == "deepseek-v4p1-flash-1214-ultrafast"
-            || normalizedModel == "deepseek-v4-1-flash-free"
             || normalizedModel == "deepseek-v4-1-flash-abliterated"
             || normalizedModel == "deepseek-v4-1-flash-abliterated-fast" {
             return false

@@ -156,7 +156,8 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(nodes.map(\.number), ["01", "02", "03", "04"])
         XCTAssertEqual(nodes.map(\.title), ["Google AI Ultra", "Claude Max", "DeepSeek", "ChatGPT Pro"])
         XCTAssertEqual(nodes.map(\.shortTitle), ["Google AI", "Claude", "DeepSeek", "ChatGPT"])
-        XCTAssertEqual(nodes.map(\.role), ["Orchestrator", "Design", "Build", "Review"])
+        XCTAssertEqual(LAAUsageRoutingModel.googleRole, "Orchestrator")
+        XCTAssertEqual(nodes.map(\.role), [LAAUsageRoutingModel.googleRole, "Design", "Build", "Review"])
         XCTAssertEqual(nodes.map(\.mark), [.active, .active, .active, .active])
         for node in nodes {
             let provider = try XCTUnwrap(node.provider, "\(node.title) needs its mark")
@@ -257,7 +258,7 @@ final class LAAUsageRoutingFlowTests: XCTestCase {
         XCTAssertEqual(pipeline.allNodes.filter { $0.id == .primary }.map(\.id), [.primary])
         XCTAssertEqual(pipeline.allNodes.map(\.role), ["Orchestrator", "Design", "Build", "Review"])
 
-        let banned = ["DS1214", "Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra"]
+        let banned = ["DS1214", "Pro Sub4", "Ultra 1", "Ultra 2", "Archive", "Reserve", "0% Drain", "Overflow", "DeepInfra", "OpenCode"]
         for node in pipeline.allNodes {
             let corpus = [node.title, node.shortTitle, node.role, node.receives, node.handsOff, node.note].joined(separator: " ")
             for token in banned {
