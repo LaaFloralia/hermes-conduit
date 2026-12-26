@@ -533,5 +533,70 @@ final class LAABackgroundAndGroupTests: XCTestCase {
         XCTAssertEqual(store.setting(for: key).kind, .paper)
         XCTAssertNil(store.image(for: key))
     }
+
+    // MARK: - MentionSuggestionList layout
+
+    private func mentionCandidates(_ count: Int) -> [MentionAutocomplete.Candidate] {
+        (0..<count).map { MentionAutocomplete.Candidate(tag: "member\($0)", title: "Member \($0)") }
+    }
+
+    private func hostedMentionListHeight(candidates: [MentionAutocomplete.Candidate], typeSize: DynamicTypeSize) -> CGFloat {
+        let view = MentionSuggestionList(candidates: candidates, onSelected: { _ in })
+            .environment(\.dynamicTypeSize, typeSize)
+            .environment(\.displayScale, 2)
+            .frame(width: 320)
+        let host = UIHostingController(rootView: view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 800))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        for _ in 0..<3 {
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            RunLoop.current.run(until: Date())
+        }
+        let height = host.sizeThatFits(in: CGSize(width: 320, height: 2_000)).height
+        window.isHidden = true
+        window.rootViewController = nil
+        return height
+    }
+
+    func testMentionSuggestionListRowHeightAndScrollRules() {
+        XCTAssertGreaterThanOrEqual(MentionSuggestionList.minimumRowHeight, 44)
+        for count in 0...5 {
+            XCTAssertFalse(MentionSuggestionList.scrolls(candidateCount: count), "\(count) candidates fit without scrolling")
+        }
+        for count in 6...10 {
+            XCTAssertTrue(MentionSuggestionList.scrolls(candidateCount: count), "\(count) candidates scroll")
+        }
+
+        let measured = MentionSuggestionList.scrollViewportHeight(measuredRowHeight: 50, fallbackRowHeight: 44, displayScale: 3)
+        XCTAssertEqual(measured, 50 * 5 + 4 * (1.0 / 3.0), accuracy: 0.001)
+
+        let fallback = MentionSuggestionList.scrollViewportHeight(measuredRowHeight: 0, fallbackRowHeight: 44, displayScale: 2)
+        XCTAssertEqual(fallback, 44 * 5 + 4 * 0.5, accuracy: 0.001)
+
+        let floor = MentionSuggestionList.scrollViewportHeight(measuredRowHeight: 10, fallbackRowHeight: 10, displayScale: 1)
+        XCTAssertEqual(floor, MentionSuggestionList.minimumRowHeight * 5 + 4, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(floor, MentionSuggestionList.minimumRowHeight * 5)
+    }
+
+    func testMentionSuggestionListHostedLayoutHugsRowsAndCapsAtFive() {
+        let hairline: CGFloat = 0.5 // matches .environment(\.displayScale, 2) above
+        for typeSize in [DynamicTypeSize.large, .accessibility5] {
+            let one = hostedMentionListHeight(candidates: mentionCandidates(1), typeSize: typeSize)
+            let three = hostedMentionListHeight(candidates: mentionCandidates(3), typeSize: typeSize)
+            let seven = hostedMentionListHeight(candidates: mentionCandidates(7), typeSize: typeSize)
+
+            XCTAssertGreaterThanOrEqual(one, 44, "Every row keeps a >=44pt tap target at \(typeSize)")
+            XCTAssertEqual(three, 3 * one + 2 * hairline, accuracy: 1.5,
+                           "3 rows hug their content with no trailing dead space at \(typeSize)")
+            XCTAssertLessThan(three - 3 * one, 8,
+                              "No >=8pt trailing blank space below the last row at \(typeSize)")
+            XCTAssertLessThan(seven, 7 * one,
+                              "7 candidates are capped to the 5-row scroll viewport at \(typeSize)")
+            XCTAssertEqual(seven, 5 * one + 4 * hairline, accuracy: 2.0,
+                           "The scroll viewport is exactly 5 measured rows plus 4 hairlines at \(typeSize)")
+        }
+    }
 }
 #endif

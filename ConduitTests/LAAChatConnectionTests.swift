@@ -1882,6 +1882,152 @@ final class LAAChatConnectionTests: XCTestCase {
         XCTAssertEqual(state.composerAction(hasText: true, hasAttachments: false), .send)
     }
 
+    // MARK: - PendingComposerSendBubble status
+
+    func testPendingComposerSendBubbleStatusPresentationMatrix() {
+        typealias Bubble = PendingComposerSendBubble
+
+        // Edit tap target inside the plain button label must meet the 44x44pt minimum on both axes.
+        XCTAssertGreaterThanOrEqual(Bubble.editMinimumTapSize.width, 44)
+        XCTAssertGreaterThanOrEqual(Bubble.editMinimumTapSize.height, 44)
+
+        // Offline path: disconnected regardless of connecting/recovering flags.
+        for (connecting, recovering) in [(false, false), (true, false), (false, true), (true, true)] {
+            let status = Bubble.statusPresentation(
+                isConnected: false, isConnecting: connecting, isRecoveringConnection: recovering,
+                networkPathUsable: false, turnState: .reconnecting
+            )
+            XCTAssertEqual(status, .disconnected)
+            XCTAssertEqual(status.label, "接続待ち")
+            XCTAssertNotEqual(status.label, "送信中…")
+        }
+
+        // Disconnected past the recovery grace (path up, no recovery in progress).
+        let pastGrace = Bubble.statusPresentation(
+            isConnected: false, isConnecting: false, isRecoveringConnection: false,
+            networkPathUsable: true, turnState: .reconnecting
+        )
+        XCTAssertEqual(pastGrace, .disconnected)
+        XCTAssertEqual(pastGrace.label, "接続待ち")
+        XCTAssertNotEqual(pastGrace.label, "送信中…")
+
+        // Reconnecting: recovering or connecting while disconnected, or a
+        // connected socket whose turn is still reconnecting.
+        for (connecting, recovering) in [(false, true), (true, false), (true, true)] {
+            let status = Bubble.statusPresentation(
+                isConnected: false, isConnecting: connecting, isRecoveringConnection: recovering,
+                networkPathUsable: true, turnState: .reconnecting
+            )
+            XCTAssertEqual(status, .reconnecting)
+            XCTAssertEqual(status.label, "再接続待ち")
+            XCTAssertNotEqual(status.label, "送信中…")
+        }
+        let connectedReconnecting = Bubble.statusPresentation(
+            isConnected: true, isConnecting: false, isRecoveringConnection: false,
+            networkPathUsable: true, turnState: .reconnecting
+        )
+        XCTAssertEqual(connectedReconnecting, .reconnecting)
+        XCTAssertEqual(connectedReconnecting.label, "再接続待ち")
+        XCTAssertNotEqual(connectedReconnecting.label, "送信中…")
+
+        // Connected and ready: sending.
+        for turnState in [TurnState.idle, .synchronizing, .running] {
+            let status = Bubble.statusPresentation(
+                isConnected: true, isConnecting: false, isRecoveringConnection: false,
+                networkPathUsable: true, turnState: turnState
+            )
+            XCTAssertEqual(status, .sending)
+            XCTAssertEqual(status.label, "送信中…")
+        }
+    }
+
+    func testPendingComposerSendBubbleStatusFollowsRealAppStateTransitions() {
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let state = makeEmployeeOpenState("LAAChatConnectionTests-pending-status", dashboard: dashboard, profile: "laa-monet")
+        state.activeSessionId = "live-chat-status"
+        state.setTurnStateForTesting(.reconnecting)
+        state.laaFixtureSetNetworkPathUsable(false)
+        state.isConnected = false
+        state.isConnecting = false
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state), .disconnected)
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state).label, "接続待ち")
+
+        // Path returns and the reconnect is under way.
+        state.laaFixtureSetNetworkPathUsable(true)
+        state.isConnecting = true
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state), .reconnecting)
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state).label, "再接続待ち")
+
+        // Between retries: recovering while the grace is still open.
+        state.isConnecting = false
+        XCTAssertTrue(state.isRecoveringConnection)
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state), .reconnecting)
+
+        // Connected and idle: sending.
+        state.isConnected = true
+        state.isConnecting = false
+        state.setTurnStateForTesting(.idle)
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state), .sending)
+        XCTAssertEqual(PendingComposerSendBubble.statusPresentation(for: state).label, "送信中…")
+    }
+
+    func testPendingComposerSendReplayAgeLimitAndUnsupportedGatewayReturnToDraft() async throws {
+        XCTAssertEqual(AppState.pendingComposerSendReplayAgeLimit, 300)
+
+        let dashboard = SavedDashboard(id: UUID(), label: "Fixture", normalizedURL: "https://r1.invalid")
+        let profile = "laa-monet"
+
+        // Unsupported gateway: the waiting message goes back to the draft.
+        let unsupported = makeEmployeeOpenState("LAAChatConnectionTests-pending-unsupported", dashboard: dashboard, profile: profile)
+        unsupported.activeSessionId = "live-chat-unsupported"
+        unsupported.isConnected = true
+        unsupported.setTurnStateForTesting(.unsupportedGateway)
+        let unsupportedPending = PendingComposerSend(
+            queuedDuringReconnect: false,
+            draftText: "unsupported gateway draft",
+            replyReference: nil,
+            dashboardID: dashboard.id,
+            profile: profile,
+            sessionIDs: ["live-chat-unsupported"],
+            draftSessionID: "live-chat-unsupported",
+            isNewChat: false,
+            title: "Fixture"
+        )
+        unsupported.pendingComposerSend = unsupportedPending
+        XCTAssertEqual(unsupported.pendingComposerSendOnScreen?.id, unsupportedPending.id)
+        unsupported.settlePendingComposerSend()
+        XCTAssertNil(unsupported.pendingComposerSend)
+        XCTAssertEqual(unsupported.composerRestoreRequests.map(\.pending?.id), [unsupportedPending.id])
+
+        // A reconnect-queued message past the 5-minute bound returns to the
+        // draft instead of replaying, even on a client_turn_id gateway.
+        let staleState = makeEmployeeOpenState("LAAChatConnectionTests-pending-stale", dashboard: dashboard, profile: profile)
+        staleState.activeSessionId = "live-chat-stale"
+        let (client, _) = try await connect(profile: profile, capabilities: ["client_turn_id": true])
+        defer { client.disconnect() }
+        staleState.client = client
+        staleState.connection = client.connection
+        staleState.isConnected = true
+        staleState.setTurnStateForTesting(.idle)
+        let stale = PendingComposerSend(
+            queuedDuringReconnect: true,
+            draftText: "stale reconnect draft",
+            replyReference: nil,
+            dashboardID: dashboard.id,
+            profile: profile,
+            sessionIDs: ["live-chat-stale"],
+            draftSessionID: "live-chat-stale",
+            isNewChat: false,
+            title: "Fixture",
+            queuedAt: Date().addingTimeInterval(-(AppState.pendingComposerSendReplayAgeLimit + 60))
+        )
+        staleState.pendingComposerSend = stale
+        XCTAssertEqual(staleState.pendingComposerSendOnScreen?.id, stale.id)
+        staleState.settlePendingComposerSend()
+        XCTAssertNil(staleState.pendingComposerSend)
+        XCTAssertEqual(staleState.composerRestoreRequests.map(\.pending?.id), [stale.id])
+    }
+
     private func wait(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }
