@@ -145,6 +145,17 @@ final class LAABackgroundFixture: ObservableObject {
         if chaired {
             members.append(GroupMember(memberID: "laa-cpo", profile: "laa-cpo", handle: "cpo", displayName: "Kepler", target: nil, extra: [:]))
         }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_ROOM_MANY_MEMBERS") {
+            members.append(contentsOf: [
+                GroupMember(memberID: "laa-cpo", profile: "laa-cpo", handle: "kepler", displayName: "Kepler", target: nil, extra: [:]),
+                GroupMember(memberID: "laa-design", profile: "laa-design", handle: "iris", displayName: "Iris", target: nil, extra: [:]),
+                GroupMember(memberID: "laa-qa", profile: "laa-qa", handle: "veritas", displayName: "Veritas", target: nil, extra: [:]),
+                GroupMember(memberID: "laa-cfo", profile: "laa-cfo", handle: "morgan", displayName: "Morgan", target: nil, extra: [:]),
+                GroupMember(memberID: "laa-ops", profile: "laa-ops", handle: "talos", displayName: "Talos", target: nil, extra: [:])
+            ])
+        }
+        #endif
         let room = GroupRoom(roomID: "fixture-room", name: LAALabCaptureFixture.expanded("企画チーム"), members: members,
                              authorityGatewayID: "fixture", authorityEpoch: 1, revision: 1,
                              createdAt: 1, updatedAt: 1, disbandedAt: nil, latestSeq: chaired ? 5 : 2,
@@ -569,6 +580,21 @@ final class LAABackgroundFixture: ObservableObject {
             default:
                 break
             }
+        }
+        // `-LAA_FIXTURE_PENDING_SEND`: a waiting message on the open chat so
+        // PendingComposerSendBubble renders in ChatView.
+        if args.contains("-LAA_FIXTURE_PENDING_SEND"), let dashboardID = app.activeDashboardID {
+            app.pendingComposerSend = PendingComposerSend(
+                queuedDuringReconnect: reconnect != nil,
+                draftText: "午後の確認事項をまとめておきました。",
+                replyReference: nil,
+                dashboardID: dashboardID,
+                profile: employee,
+                sessionIDs: [conversationID],
+                draftSessionID: conversationID,
+                isNewChat: false,
+                title: "Fixture"
+            )
         }
         #endif
         self.state = app

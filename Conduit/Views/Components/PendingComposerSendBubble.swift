@@ -17,6 +17,55 @@ struct PendingComposerSendBubble: View {
     static let scrollID = "pending-composer-send"
     private static let timestampFormatter = ISO8601DateFormatter()
 
+    /// What the waiting bubble's status line says, from the connection and
+    /// turn state. Pure so the wording is testable without a view.
+    enum StatusPresentation: Equatable {
+        case disconnected
+        case reconnecting
+        case sending
+
+        private static let disconnectedLabel = "接続待ち"
+        private static let reconnectingLabel = "再接続待ち"
+        private static let sendingLabel = "送信中…"
+
+        var label: String {
+            switch self {
+            case .disconnected: Self.disconnectedLabel
+            case .reconnecting: Self.reconnectingLabel
+            case .sending: Self.sendingLabel
+            }
+        }
+    }
+
+    static func statusPresentation(
+        isConnected: Bool,
+        isConnecting: Bool,
+        isRecoveringConnection: Bool,
+        networkPathUsable: Bool,
+        turnState: TurnState
+    ) -> StatusPresentation {
+        if !isConnected {
+            if !networkPathUsable { return .disconnected }
+            if isRecoveringConnection || isConnecting { return .reconnecting }
+            return .disconnected
+        }
+        if isConnecting || turnState == .reconnecting { return .reconnecting }
+        return .sending
+    }
+
+    @MainActor
+    static func statusPresentation(for appState: AppState) -> StatusPresentation {
+        statusPresentation(
+            isConnected: appState.isConnected,
+            isConnecting: appState.isConnecting,
+            isRecoveringConnection: appState.isRecoveringConnection,
+            networkPathUsable: appState.networkPathUsable,
+            turnState: appState.turnState
+        )
+    }
+
+    private var status: StatusPresentation { Self.statusPresentation(for: appState) }
+
     private var message: ChatMessage {
         ChatMessage(
             id: "pending-\(pending.id.uuidString)",
@@ -33,16 +82,33 @@ struct PendingComposerSendBubble: View {
         return ""
     }
 
+#if LAA_BUILD
+    static let editMinimumTapSize = CGSize(width: 44, height: 44)
+#endif
+
     var body: some View {
 #if LAA_BUILD
         LAATranscriptOwnerTurn(timestamp: message.timestamp) {
             VStack(alignment: .trailing, spacing: 4) {
                 UserMessageContent(message: message, gatewayResolver: nil,
                     sizeCategory: sizeCategory, chatTextSize: chatTextSize)
-                HStack(spacing: 12) {
-                    Text(verbatim: "送信中…").font(.caption)
-                    Button("編集") { Haptics.selection(); appState.editPendingComposerSend() }
-                        .font(.caption.weight(.semibold)).frame(minHeight: 44)
+                HStack(spacing: 4) {
+                    Text(verbatim: status.label).font(.caption).accessibilityIdentifier("pending-composer-send.status")
+                    Button {
+                        Haptics.selection()
+                        appState.editPendingComposerSend()
+                    } label: {
+                        Text(verbatim: "編集")
+                            .font(.caption.weight(.semibold))
+                            .frame(
+                                minWidth: Self.editMinimumTapSize.width,
+                                minHeight: Self.editMinimumTapSize.height,
+                                alignment: .trailing
+                            )
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pending-composer-send.edit")
                 }.foregroundStyle(LAAColor.secondaryText).laaPhotoSupportingText()
             }
         }.laaChatColumn(.trailing)

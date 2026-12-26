@@ -1820,61 +1820,93 @@ struct MentionSuggestionList: View {
     let candidates: [MentionAutocomplete.Candidate]
     let onSelected: (MentionAutocomplete.Candidate) -> Void
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 44
+    @State private var measuredRowHeight: CGFloat = 0
+    @Environment(\.displayScale) private var displayScale
 #if LAA_BUILD
     @Environment(\.laaBubble) private var bubble
 #endif
 
-    /// The hairlines between the visible rows (at most five).
-    private var dividerAllowance: CGFloat { CGFloat(max(0, min(candidates.count, 5) - 1)) }
+    static let maxVisibleRows = 5
 
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
-                    Button {
-                        Haptics.selection()
-                        onSelected(candidate)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(candidate.title)
-                                .font(.subheadline.weight(.semibold))
+    static var minimumRowHeight: CGFloat {
 #if LAA_BUILD
-                                .foregroundStyle(bubble == .glass ? LAAColor.text : Color.primary)
+        max(44, LAASpacing.minimumTouchTarget)
 #else
-                                .foregroundStyle(.primary)
+        44
 #endif
-                                .lineLimit(1)
-                            Text(verbatim: "@\(candidate.tag)")
-                                .font(.caption)
+    }
+
+    static func scrolls(candidateCount: Int) -> Bool {
+        candidateCount > maxVisibleRows
+    }
+
+    static func scrollViewportHeight(measuredRowHeight: CGFloat, fallbackRowHeight: CGFloat, displayScale: CGFloat) -> CGFloat {
+        let effectiveRowHeight = max(minimumRowHeight, measuredRowHeight > 0 ? measuredRowHeight : fallbackRowHeight)
+        let dividerHeight = 1 / max(displayScale, 1)
+        return effectiveRowHeight * CGFloat(maxVisibleRows) + dividerHeight * CGFloat(maxVisibleRows - 1)
+    }
+
+    private var rowsContent: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(candidates.enumerated()), id: \.element.id) { index, candidate in
+                Button {
+                    Haptics.selection()
+                    onSelected(candidate)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(candidate.title)
+                            .font(.subheadline.weight(.semibold))
 #if LAA_BUILD
-                                .foregroundStyle(bubble == .glass ? LAAColor.secondaryText : Color.secondary)
+                            .foregroundStyle(bubble == .glass ? LAAColor.text : Color.primary)
 #else
-                                .foregroundStyle(.secondary)
+                            .foregroundStyle(.primary)
 #endif
-                                .lineLimit(1)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        #if LAA_BUILD
-                        .frame(minHeight: LAASpacing.minimumTouchTarget, alignment: .leading)
-                        #endif
-                        .contentShape(Rectangle())
+                            .lineLimit(1)
+                        Text(verbatim: "@\(candidate.tag)")
+                            .font(.caption)
+#if LAA_BUILD
+                            .foregroundStyle(bubble == .glass ? LAAColor.secondaryText : Color.secondary)
+#else
+                            .foregroundStyle(.secondary)
+#endif
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(Text(AppLocalization.string("Inserts this mention.")))
-                    if index < candidates.count - 1 {
-                        Divider().opacity(0.3)
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: Self.minimumRowHeight, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("mention.suggestion.row.\(candidate.tag)")
+                .accessibilityHint(Text(AppLocalization.string("Inserts this mention.")))
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    if index == 0 { measuredRowHeight = height }
+                }
+                if index < candidates.count - 1 {
+                    Divider().opacity(0.3)
                 }
             }
         }
-        // Sized to its rows (a bare max height would stretch two rows to
-        // the cap), scrolling past five; the row height follows Dynamic Type.
-        .frame(height: min(rowHeight * 5, CGFloat(candidates.count) * rowHeight) + dividerAllowance)
+    }
+
+    var body: some View {
+        Group {
+            if Self.scrolls(candidateCount: candidates.count) {
+                ScrollView {
+                    rowsContent
+                }
+                .frame(height: Self.scrollViewportHeight(measuredRowHeight: measuredRowHeight,
+                                                         fallbackRowHeight: rowHeight,
+                                                         displayScale: displayScale))
+            } else {
+                rowsContent
+            }
+        }
         .modifier(MentionSuggestionSurface(cornerRadius: 18))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .accessibilityIdentifier("mention.suggestion.list")
     }
 }
 
