@@ -428,6 +428,85 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
             XCTAssertTrue(app.frame.intersects(activity.frame))
             attachText("tool-\(tag)-visible", "frame=\(activity.frame);label=\(activity.label)")
             capture(app, "ios-tool-\(tag)-resumed")
+
+            // VoiceOver readout audit: the activity container must expose exactly
+            // one staticText `.word` with the spoken tool label, and the container
+            // itself must not duplicate that label.
+            let wordInActivity = activity.descendants(matching: .any).matching(identifier: "chat.working.word")
+            let staticWordInActivity = activity.staticTexts.matching(identifier: "chat.working.word")
+            let appStaticWord = app.staticTexts.matching(identifier: "chat.working.word")
+            let globalWord = app.descendants(matching: .any).matching(identifier: "chat.working.word")
+            let word = staticWordInActivity.firstMatch
+            let wordExists = word.waitForExistence(timeout: 5)
+            let activityDescendants = activity.descendants(matching: .any).allElementsBoundByIndex
+            let activityLabel = activity.label
+            let wordLabel = wordExists ? word.label : "<missing>"
+            let wordFrame = wordExists ? "\(word.frame)" : "<missing>"
+            let wordType = wordExists ? "\(word.elementType.rawValue)" : "<missing>"
+            let wordIdentifier = wordExists ? word.identifier : "<missing>"
+            let anyWord = wordInActivity.firstMatch
+            let anyWordExists = anyWord.exists
+            let anyWordLabel = anyWordExists ? anyWord.label : "<missing>"
+            let anyWordType = anyWordExists ? "\(anyWord.elementType.rawValue)" : "<missing>"
+            let descendantDump = activityDescendants
+                .map { "(\($0.elementType.rawValue), \($0.identifier), \($0.label))" }
+                .joined(separator: "\n")
+            let workingWithFiles = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "Working with files"))
+                .allElementsBoundByIndex
+                .map { "(\($0.elementType.rawValue), \($0.identifier), \($0.label))" }
+                .joined(separator: "\n")
+            let activityWorkingWithFiles = activity.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "Working with files"))
+                .allElementsBoundByIndex
+                .map { "(\($0.elementType.rawValue), \($0.identifier), \($0.label))" }
+                .joined(separator: "\n")
+            let diagnostic = """
+            activity.type=\(activity.elementType.rawValue)
+            activity.identifier=\(activity.identifier)
+            activity.label=\(activityLabel)
+            word.type=\(wordType)
+            word.identifier=\(wordIdentifier)
+            word.label=\(wordLabel)
+            word.frame=\(wordFrame)
+            wordInActivity.firstMatch.exists=\(anyWordExists)
+            wordInActivity.firstMatch.type=\(anyWordType)
+            wordInActivity.firstMatch.label=\(anyWordLabel)
+            wordInActivity.count=\(wordInActivity.count)
+            staticWordInActivity.count=\(staticWordInActivity.count)
+            appStaticWord.count=\(appStaticWord.count)
+            globalWord.count=\(globalWord.count)
+            activityDescendants:
+            \(descendantDump)
+            app elements matching "Working with files":
+            \(workingWithFiles)
+            activity descendants matching "Working with files":
+            \(activityWorkingWithFiles)
+            activity.debugDescription:
+            \(activity.debugDescription)
+            """
+            attachText("tool-\(tag)-word-accessibility", diagnostic)
+            // Keep both Light and Dark diagnostics if one assertion fails; every failure still fails the test.
+            continueAfterFailure = true
+            XCTAssertTrue(wordExists, "chat.working.word staticText must exist inside activity-container (\(tag))")
+            XCTAssertEqual(wordInActivity.count, 1, "activity-container must contain exactly one chat.working.word element (\(tag))")
+            XCTAssertEqual(staticWordInActivity.count, 1, "activity-container must contain exactly one staticText chat.working.word (\(tag))")
+            XCTAssertEqual(appStaticWord.count, 1, "app must expose exactly one staticText chat.working.word (\(tag))")
+            XCTAssertEqual(globalWord.count, 1, "app must expose exactly one chat.working.word element (\(tag))")
+            guard wordExists else { continue }
+            XCTAssertFalse(word.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                           "chat.working.word label must not be empty (\(tag))")
+            XCTAssertEqual(word.label, "Working with files", "read_file must read as Working with files (\(tag))")
+            XCTAssertNotEqual(activity.label, word.label,
+                              "activity-container must not duplicate the .word readout (\(tag))")
+            let readoutLabels = [activity.label] + activityDescendants.map(\.label)
+            let readoutOccurrences = readoutLabels.filter { $0 == word.label }.count
+            XCTAssertEqual(readoutOccurrences, 1,
+                           "activity-container must expose the .word label exactly once (\(tag)); got \(readoutOccurrences)")
+            XCTAssertTrue(app.frame.intersects(word.frame),
+                          "chat.working.word must be inside the app frame (\(tag))")
+            XCTAssertTrue(activity.frame.intersects(word.frame),
+                          "chat.working.word must be inside activity-container frame (\(tag))")
         }
     }
 
