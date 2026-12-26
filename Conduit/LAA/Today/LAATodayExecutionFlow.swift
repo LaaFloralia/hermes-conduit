@@ -42,6 +42,7 @@ enum LAATodayExecutionFlowModel {
         let active: LAATodayFocusEntry?
         let next: LAATodayFocusEntry?
         let remainingCount: Int
+        var timeZone: TimeZone = .current
 
         var stages: [LAATodayFlowStage] {
             let nowStage = LAATodayFlowStage(
@@ -49,7 +50,7 @@ enum LAATodayExecutionFlowModel {
                 number: "02",
                 roleLabel: "Now",
                 headline: active?.title ?? "Open",
-                detail: active.map { LAATodayExecutionFlowModel.timeRange($0.start, $0.end) },
+                detail: active.map { LAATodayExecutionFlowModel.timeRange($0.start, $0.end, timeZone: timeZone) },
                 tone: active != nil ? .active : .upcoming,
                 isFocal: active != nil,
                 targetID: active?.id
@@ -59,7 +60,7 @@ enum LAATodayExecutionFlowModel {
                 number: "03",
                 roleLabel: "Next",
                 headline: next?.title ?? "Clear",
-                detail: next.map { LAATodayExecutionFlowModel.clockText($0.start) },
+                detail: next.map { LAATodayExecutionFlowModel.clockText($0.start, timeZone: timeZone) },
                 tone: .upcoming,
                 isFocal: active == nil && next != nil,
                 targetID: next?.id
@@ -93,12 +94,13 @@ enum LAATodayExecutionFlowModel {
                 return lhs.end < rhs.end
             }
             .map(LAATodayFocusEntry.init(event:))
-        return scheduleSummary(entries: timed, now: now)
+        return scheduleSummary(entries: timed, now: now, timeZone: calendar.timeZone)
     }
 
     static func scheduleSummary(
         entries: [LAATodayFocusEntry],
-        now: Date
+        now: Date,
+        timeZone: TimeZone = .current
     ) -> ScheduleSummary {
         let timed = entries
             .filter { !$0.allDay }
@@ -127,7 +129,8 @@ enum LAATodayExecutionFlowModel {
             doneCount: doneCount,
             active: active,
             next: upcoming.first,
-            remainingCount: remainingCount
+            remainingCount: remainingCount,
+            timeZone: timeZone
         )
     }
 
@@ -237,14 +240,15 @@ enum LAATodayExecutionFlowModel {
         return f
     }()
 
-    static func clockText(_ date: Date) -> String {
+    static func clockText(_ date: Date, timeZone: TimeZone = .current) -> String {
         clockLock.lock()
         defer { clockLock.unlock() }
+        clockFormatter.timeZone = timeZone
         return clockFormatter.string(from: date)
     }
 
-    static func timeRange(_ start: Date, _ end: Date) -> String {
-        "\(clockText(start))–\(clockText(end))"
+    static func timeRange(_ start: Date, _ end: Date, timeZone: TimeZone = .current) -> String {
+        "\(clockText(start, timeZone: timeZone))–\(clockText(end, timeZone: timeZone))"
     }
 }
 
@@ -334,7 +338,7 @@ struct LAATodayExecutionFlowStrip: View {
                     .laaFont(LAAComponentToken.ProviderCard.windowValue, weight: .semibold)
                     .monospacedDigit()
                     .foregroundStyle(primaryInk)
-                    .lineLimit(1)
+                    .lineLimit(stage.roleLabel == "Now" ? 2 : 1)
 
                 if let detail = stage.detail, !detail.isEmpty {
                     Text(verbatim: detail)
@@ -403,7 +407,7 @@ struct LAATodayExecutionFlowStrip: View {
                     .laaFont(LAAComponentToken.ProviderCard.windowValue, weight: .semibold)
                     .monospacedDigit()
                     .foregroundStyle(primaryInk)
-                    .lineLimit(1)
+                    .lineLimit(stage.roleLabel == "Now" ? 2 : 1)
             }
         }
         .padding(.horizontal, desktop ? LAASpace.s12 : LAASpace.s8)

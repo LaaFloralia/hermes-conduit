@@ -89,11 +89,19 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
             ultra2: baseSnap.ultra2,
             compute: alignedCompute
         )
+        // The failover fixture's 12 running sessions are recorded on `ultra2`; align them
+        // with the Ultra 1 active / Ultra 2 standby state above so Sessions 12 sits under Ultra 1.
+        let alignedSessions = reviewerLaunch.sessions.map { session -> LAAWorkSession in
+            var copy = session
+            copy.account = "ultra1"
+            return copy
+        }
         let dotsSnap = try XCTUnwrap(LAAWorkDotsFixture.snapshot(named: "dual-active", now: fixedNow))
         let buildSnap = try XCTUnwrap(LAAWorkBuildEnvFixture.snapshot(named: "parallel-running", now: fixedNow))
 
         let makeView: (Bool) -> AnyView = { desktop in
-            let view = VStack(alignment: .leading, spacing: LAASpace.s16) {
+            let view = ScrollView {
+                VStack(alignment: .leading, spacing: LAASpace.s16) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(verbatim: "Work")
                         .laaTextStyle(.title)
@@ -105,8 +113,8 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
                 }
 
                 LAAWorkReviewer(
-                    tally: LAAWorkReviewerTally(sessions: reviewerLaunch.sessions),
-                    sessions: reviewerLaunch.sessions,
+                    tally: LAAWorkReviewerTally(sessions: alignedSessions),
+                    sessions: alignedSessions,
                     hasLoadedSessions: true,
                     compact: true,
                     pipeline: .init(
@@ -120,7 +128,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
                 )
 
                 LAAWorkSessionTallyLine(
-                    tally: LAAWorkSessionTally(sessions: reviewerLaunch.sessions),
+                    tally: LAAWorkSessionTally(sessions: alignedSessions),
                     compact: true
                 )
 
@@ -130,7 +138,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
                     Text(verbatim: "Active")
                         .laaTextStyle(.section)
                         .foregroundStyle(LAAColor.secondaryText)
-                    ForEach(Array(reviewerLaunch.sessions.prefix(4))) { session in
+                    ForEach(Array(alignedSessions.prefix(4))) { session in
                         HStack(alignment: .firstTextBaseline, spacing: LAASpace.s8) {
                             LAAWorkStatusMark(status: LAAWorkStatus.session(session.phase))
                             if let ref = LAAWorkRef.display(session.ref) {
@@ -151,10 +159,11 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
                 }
 
                 Spacer(minLength: 0)
+                }
+                .padding(.horizontal, desktop ? LAASpacing.x3 : LAASpacing.horizontal)
+                .padding(.top, LAASpace.s24)
+                .padding(.bottom, LAASpace.s24)
             }
-            .padding(.horizontal, desktop ? LAASpacing.x3 : LAASpacing.horizontal)
-            .padding(.top, LAASpace.s24)
-            .padding(.bottom, LAASpace.s24)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(LAAColor.background)
             return AnyView(view)
@@ -164,9 +173,9 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .dark, name: "work-390-dark")
         try capture(makeView(true), size: CGSize(width: 1280, height: 800), desktop: true, style: .light, name: "work-1280-light")
         try capture(makeView(true), size: CGSize(width: 1280, height: 800), desktop: true, style: .dark, name: "work-1280-dark")
-        try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .xxxLarge, name: "work-390-largetext")
+        try capture(makeView(false), size: CGSize(width: 390, height: 844), desktop: false, style: .light, dynamicTypeSize: .accessibility2, name: "work-390-largetext")
 
-        let sheet = AnyView(LAAWorkGoogleSheet(compute: alignedCompute, sessions: reviewerLaunch.sessions, now: fixedNow))
+        let sheet = AnyView(LAAWorkGoogleSheet(compute: alignedCompute, sessions: alignedSessions, now: fixedNow))
         try capture(sheet, size: CGSize(width: 390, height: 844), desktop: false, style: .light, name: "work-live-390-light")
         try capture(sheet, size: CGSize(width: 390, height: 844), desktop: false, style: .dark, name: "work-live-390-dark")
     }
@@ -226,7 +235,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
             LAATodayFocusEntry(id: "e2", title: "Design Review", start: jst(10, 0), end: jst(11, 30)),
             LAATodayFocusEntry(id: "e3", title: "Release Gate", start: jst(14, 0), end: jst(15, 0)),
         ]
-        let schedule = LAATodayExecutionFlowModel.scheduleSummary(entries: entries, now: jst(10, 15))
+        let schedule = LAATodayExecutionFlowModel.scheduleSummary(entries: entries, now: jst(10, 15), timeZone: cal.timeZone)
 
         let payments = [
             LAARecurringPayment(
@@ -316,7 +325,7 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         style: UIUserInterfaceStyle,
         dynamicTypeSize: DynamicTypeSize = .large,
         name: String,
-        settle: TimeInterval = 0.35
+        settle: TimeInterval = 0.6
     ) throws {
         let scale = LAAType.platformScale
         let windowSize = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
@@ -329,10 +338,13 @@ final class LAACardFlowCrossSurfaceSnapshotTests: XCTestCase {
         let screen = view
             .environmentObject(bridge)
             .environment(\.locale, Locale(identifier: "ja_JP"))
+            .environment(\.timeZone, TimeZone(identifier: "Asia/Tokyo")!)
             .environment(\.laaDesktop, desktop)
             .environment(\.laaTabActive, true)
             .environment(\.dynamicTypeSize, dynamicTypeSize)
             .environment(\.horizontalSizeClass, desktop ? .regular : .compact)
+            .laaAccessibility(reduceMotion: true)
+            .transaction { $0.disablesAnimations = true }
             .preferredColorScheme(style == .dark ? .dark : .light)
 
         let host = UIHostingController(rootView: screen)

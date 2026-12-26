@@ -210,7 +210,9 @@ struct LAAFlowNode<Icon: View>: View {
     private var fill: Color {
         if filled { return LAAColor.ownBubble }
         if isSelected { return LAAColor.selectionFill }
-        return artwork == .portrait && colorScheme == .dark ? LAAColor.subtleSurface : LAAColor.surface
+        // The staff portraits are dark ink on transparent paper; a dark tile swallows
+        // the silhouette (Veritas bell ~1.1:1). Keep a light paper tile in dark mode.
+        return artwork == .portrait && colorScheme == .dark ? LAAColor.ivory : LAAColor.surface
     }
 
     private var border: (color: Color, width: CGFloat) {

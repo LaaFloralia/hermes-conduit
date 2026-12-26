@@ -16,8 +16,8 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let usage = WidgetUsageSnapshot(meters: meters, checkedAt: now)
         let snapshot = WidgetSnapshot(appLanguage: "en", currentWorkspaceID: nil, workspaces: []).withUsage(usage)
         let entry = LAAEmployeeWidgetEntry.make(employee: .monet, snapshot: snapshot, date: now)
-        // Claude Ultra went On Hold (2026-12-09): only AI Ultra's row stays.
-        XCTAssertEqual(entry.usage?.meters.map(\.id), ["provider.google-ai-pro.quota.weekly"])
+        // Claude Max returned to the widget (2026-12-22): AI Ultra and Claude Max stay; the retired providers do not.
+        XCTAssertEqual(entry.usage?.meters.map(\.id), ["provider.google-ai-pro.quota.weekly", "provider.claude.quota.weekly"])
     }
 
     func testLateRenderingKeepsHistoricalNumberAndElapsedTime() {
@@ -189,10 +189,10 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         try JSONDecoder().decode([LAAUsageItem].self, from: Data(liveItemsJSON.utf8))
     }
 
-    /// The 2026-11-11 feed had no AI Ultra reading and Claude Ultra is On
-    /// Hold (2026-12-09); only ChatGPT Pro 7d (restored 2026-12-12) reaches
-    /// the widget.
-    static let ownerRows: [String] = ["ChatGPT Pro 7d"]
+    /// The 2026-11-11 feed had no AI Ultra reading; ChatGPT Pro 7d (restored
+    /// 2026-12-12) and Claude Max 5h / 7d (returned 2026-12-22) reach the
+    /// widget.
+    static let ownerRows: [String] = ["ChatGPT Pro 7d", "Claude Max 5h", "Claude Max 7d"]
     /// iPhone Pro Max and the smallest current iPhone, medium family.
     static let proMaxMedium = CGSize(width: 364, height: 170)
     static let compactMedium = CGSize(width: 329, height: 155)
@@ -282,14 +282,15 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         let entry = LAAEmployeeWidgetEntry.make(employee: .monet,
             snapshot: WidgetSnapshot(appLanguage: "ja", currentWorkspaceID: nil, workspaces: []).withUsage(usage),
             date: Self.liveNow)
-        // Google had no reading then (Claude Ultra On Hold 2026-12-09, ChatGPT Pro restored 2026-12-12):
-        // the four AI Ultra rows are empty tracks and ChatGPT Pro 7d draws its live value.
+        // Google had no reading then (ChatGPT Pro restored 2026-12-12, Claude Max returned 2026-12-22):
+        // the four AI Ultra rows are empty tracks, ChatGPT Pro 7d and Claude Max 5h / 7d draw their live values.
+        // Seven rows cannot fit at the default text size, so the five-hour rows give way together and the four weekly rows stay.
         XCTAssertEqual(entry.usage?.meters.map(\.label), Self.ownerRows)
         for (size, tag) in [(Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "live-\(tag)-\(style == .dark ? "dark" : "light")"
                 let rows = try render(entry, size: size, style: style, name: name).rows
-                XCTAssertEqual(rows, 5, name)
+                XCTAssertEqual(rows, 4, name)
             }
         }
         try render(entry, size: Self.proMaxMedium, style: .light, mode: .accented, name: "live-364x170-tinted")
@@ -300,14 +301,15 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 date: Self.liveNow)
             for style in [UIUserInterfaceStyle.light, .dark] {
                 let name = "employee-\(employee.rawValue)-364x170-\(style == .dark ? "dark" : "light")"
-                XCTAssertEqual(try render(other, size: Self.proMaxMedium, style: style, name: name).rows, 5, name)
+                XCTAssertEqual(try render(other, size: Self.proMaxMedium, style: style, name: name).rows, 4, name)
             }
             let compact = "employee-\(employee.rawValue)-329x155-light"
-            XCTAssertEqual(try render(other, size: Self.compactMedium, style: .light, name: compact).rows, 5, compact)
+            XCTAssertEqual(try render(other, size: Self.compactMedium, style: .light, name: compact).rows, 4, compact)
         }
     }
 
-    /// With no reading at all the five rows keep their places as empty tracks.
+    /// With no reading at all the rows keep their places as empty tracks; the
+    /// four weekly rows fit at the default text size.
     func testSixRowsWithoutReadings() throws {
         let usage = LAAWidgetUsageBuilder.make(items: [], receivedAt: Self.liveNow)
         XCTAssertTrue(usage.meters.isEmpty)
@@ -316,7 +318,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             date: Self.liveNow)
         for style in [UIUserInterfaceStyle.light, .dark] {
             let name = "missing-364x170-\(style == .dark ? "dark" : "light")"
-            XCTAssertEqual(try render(entry, size: Self.proMaxMedium, style: style, name: name).rows, 5, name)
+            XCTAssertEqual(try render(entry, size: Self.proMaxMedium, style: style, name: name).rows, 4, name)
         }
     }
 
@@ -362,21 +364,21 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
 
     /// AI Ultra and AI Ultra 2 are on the medium widget at every text size up
     /// to its cap, on the Pro Max and the smallest iPhone, and AI Ultra reads
-    /// the Ultra account (the card's top rows), not a pool account. Claude
-    /// Ultra is On Hold (2026-12-09) and has no row. With
+    /// the Ultra account (the card's top rows), not a pool account. Claude Max
+    /// returned to the widget (2026-12-22) with both windows. With
     /// `LAA_WIDGET_SHOT_DIR` the renders are written there.
     func testOwnerFeedShowsBothUltraAccountsAtEveryTextSize() throws {
         let entry = try Self.ownerEntry()
-        XCTAssertEqual(entry.usage?.meters.map(\.label), ["AI Ultra 5h", "AI Ultra 7d"])
-        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [99.3, 98.3])
+        XCTAssertEqual(entry.usage?.meters.map(\.label), ["AI Ultra 5h", "AI Ultra 7d", "Claude Max 5h", "Claude Max 7d"])
+        XCTAssertEqual(entry.usage?.meters.map(\.remainingPercent), [99.3, 98.3, 10, 10])
         // The owner's widget measured 377 × 175 pt on 2026-11-29's screenshot.
         for (size, tag) in [(CGSize(width: 377, height: 175), "377x175"), (Self.proMaxMedium, "364x170"), (Self.compactMedium, "329x155")] {
             for type in [DynamicTypeSize.large, .xLarge, .xxLarge, .accessibility3] {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "owner-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertGreaterThanOrEqual(rows, 3, name)
-                    if type == .large { XCTAssertEqual(rows, 5, name) }
+                    XCTAssertGreaterThanOrEqual(rows, 4, name)
+                    if type == .large { XCTAssertEqual(rows, 4, name) }
                 }
             }
         }
@@ -386,13 +388,14 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
         }
     }
 
-    /// Whatever layout wins, all active weekly rows (AI Ultra, AI Ultra 2, ChatGPT Pro) are in it.
+    /// Whatever layout wins, all active weekly rows (AI Ultra, AI Ultra 2, ChatGPT Pro, Claude Max) are in it.
     func testWeeklyRowsNeverGiveWay() {
         let weekly = LAAWidgetUsageBuilder.widgetRows.filter { $0.period == .weekly }.map(\.id)
         XCTAssertEqual(weekly, [
             "provider.google-ai-pro.quota.weekly",
             "provider.google-ai-pro-ultra2.quota.weekly",
             "provider.codex.quota.weekly",
+            "provider.claude.quota.weekly",
         ])
         for candidate in LAAWidgetUsageColumn.candidates {
             XCTAssertTrue(weekly.allSatisfy { id in candidate.rows.contains { $0.id == id } })
@@ -419,6 +422,7 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
             "provider.google-ai-pro.quota.weekly",
             "provider.google-ai-pro-ultra2.quota.weekly",
             "provider.codex.quota.weekly",
+            "provider.claude.quota.weekly",
         ])
         for candidate in LAAWidgetUsageColumn.candidates(for: entry.usage) {
             XCTAssertTrue(weekly.allSatisfy { id in candidate.rows.contains { $0.id == id } })
@@ -428,8 +432,8 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                 for style in [UIUserInterfaceStyle.light, .dark] {
                     let name = "multi-ultra-medium-\(tag)-\(type)-\(style == .dark ? "dark" : "light")"
                     let rows = try XCTUnwrap(try render(entry, size: size, style: style, dynamicTypeSize: type, name: name).rows, name)
-                    XCTAssertTrue(rows == 5 || rows == 3, "the 5h rows give way together: \(name)")
-                    if type == .large { XCTAssertEqual(rows, 5, name) }
+                    XCTAssertTrue(rows == 7 || rows == 4, "the 5h rows give way together: \(name)")
+                    if type == .large { XCTAssertEqual(rows, 4, name) }
                 }
             }
         }
@@ -482,8 +486,46 @@ final class LAAUsageWidgetSnapshotTests: XCTestCase {
                                dynamicTypeSize: .xxLarge, name: "B-\(label)-xxl")
             let maximum = try peek(employee: .monet, family: family, size: size, style: .light, now: now,
                                    dynamicTypeSize: .accessibility5, name: "B-\(label)-ax5")
-            XCTAssertEqual(cap, maximum, label)
+            try assertPeekMatchesCap(cap, maximum, label)
         }
+    }
+
+    /// The Floralia glyphs are drawn by a `Canvas` whose edge antialiasing can
+    /// differ by one 8-bit step between two renders of the same layout. The cap
+    /// is about layout, so allow that noise and fail on any real change.
+    private func assertPeekMatchesCap(_ cap: Data, _ maximum: Data, _ label: String) throws {
+        if cap == maximum { return }
+        let a = try rgbaBytes(try XCTUnwrap(UIImage(data: cap), label))
+        let b = try rgbaBytes(try XCTUnwrap(UIImage(data: maximum), label))
+        XCTAssertEqual(a.width, b.width, label)
+        XCTAssertEqual(a.height, b.height, label)
+        guard a.width == b.width, a.height == b.height else { return }
+        var differing = 0
+        var worst = 0
+        for i in stride(from: 0, to: a.bytes.count, by: 4) {
+            var delta = 0
+            for c in 0..<4 { delta = max(delta, abs(Int(a.bytes[i + c]) - Int(b.bytes[i + c]))) }
+            if delta > 0 { differing += 1; worst = max(worst, delta) }
+        }
+        XCTAssertLessThanOrEqual(worst, 1, "\(label): the cap must not change the layout")
+        XCTAssertLessThanOrEqual(differing, 64, "\(label): only glyph edge antialiasing may differ")
+    }
+
+    private func rgbaBytes(_ image: UIImage) throws -> (width: Int, height: Int, bytes: [UInt8]) {
+        let cg = try XCTUnwrap(image.cgImage)
+        let width = cg.width, height = cg.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue
+        let ok: Bool = bytes.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                                          bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                          bitmapInfo: info) else { return false }
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(ok, "could not decode the peek image")
+        return (width, height, bytes)
     }
 
     func testPeekTintedHomeScreen() throws {

@@ -415,7 +415,8 @@ struct LAAUsageRoutingFlowView: View {
         ) {
             ForEach(pipeline.allNodes) { nodeButton($0) }
         }
-        .frame(maxWidth: LAAUsageRoutingGeometry.maxWidth * scale, alignment: .leading)
+        .frame(maxWidth: LAAUsageRoutingGeometry.maxWidth * scale)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     /// Large text: the two parallel roles sit together, joined to 01 above and 04 below.
@@ -463,7 +464,7 @@ struct LAAUsageRoutingFlowView: View {
                 stack: stack
             ) {
                 if let provider = node.provider {
-                    LAAUsageProviderMark(provider: provider, size: LAAFlowMetrics.iconSize * scale)
+                    LAAUsageProviderMark(provider: provider, size: providerMarkSize(provider))
                 } else {
                     LAAIconImage(.code, size: LAAFlowMetrics.iconSize * scale)
                 }
@@ -475,6 +476,14 @@ struct LAAUsageRoutingFlowView: View {
         .accessibilityValue(Text(verbatim: node.stateLabel))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("laa.usage.flow.\(node.id.rawValue)")
+    }
+
+    /// The OpenAI blossom artwork carries ~49% padding inside its square viewBox, so at the
+    /// shared icon size it reads about half as wide as the Claude and Google marks. Enlarge
+    /// it optically so all four marks balance on the diamond.
+    private func providerMarkSize(_ provider: String) -> CGFloat {
+        let base = LAAFlowMetrics.iconSize * scale
+        return provider == "codex" || provider == "codex-plus" ? base * 1.65 : base
     }
 
     // MARK: Inspector
@@ -508,8 +517,16 @@ struct LAAUsageRoutingFlowView: View {
                 .accessibilityLabel(Text(verbatim: "Close"))
             }
 
-            handoffRow(label: "受ける", value: node.receives)
-            handoffRow(label: "渡す", value: node.handsOff)
+            Grid(alignment: .leading, horizontalSpacing: LAASpace.s12, verticalSpacing: LAASpace.s8) {
+                GridRow {
+                    handoffLabel("受ける")
+                    handoffValue(node.receives)
+                }
+                GridRow {
+                    handoffLabel("渡す")
+                    handoffValue(node.handsOff)
+                }
+            }
 
             HStack(alignment: .top, spacing: LAASpace.s8) {
                 Rectangle()
@@ -527,19 +544,20 @@ struct LAAUsageRoutingFlowView: View {
         .accessibilityIdentifier("laa.usage.flow.inspector")
     }
 
-    private func handoffRow(label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
-            Text(verbatim: label)
-                .laaTextStyle(.note)
-                .fontWeight(.medium)
-                .foregroundStyle(LAAColor.link)
-                .fixedSize()
-                .frame(minWidth: 44, alignment: .leading)
-            Text(verbatim: value)
-                .laaTextStyle(.secondary)
-                .foregroundStyle(LAAColor.secondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+    private func handoffLabel(_ label: String) -> some View {
+        Text(verbatim: label)
+            .laaTextStyle(.note)
+            .fontWeight(.medium)
+            .foregroundStyle(LAAColor.link)
+            .fixedSize()
+    }
+
+    private func handoffValue(_ value: String) -> some View {
+        Text(verbatim: value)
+            .laaTextStyle(.secondary)
+            .foregroundStyle(LAAColor.secondaryText)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 #endif

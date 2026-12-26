@@ -738,7 +738,6 @@ struct LAAWorkGoogleSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: LAASpace.s24) {
                     LAAWorkLiveComputeBlock(compute: compute, now: now)
-                    leadSection
                     googleSection
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -772,6 +771,7 @@ struct LAAWorkGoogleSheet: View {
         return VStack(alignment: .leading, spacing: LAASpace.s12) {
             Text(verbatim: "AI Ultra")
                 .laaTextStyle(.section).foregroundStyle(LAAColor.text)
+            leadSection
             if accounts.isEmpty {
                 Text(verbatim: "使用状況は確認できていません。")
                     .laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
