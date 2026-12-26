@@ -14,7 +14,7 @@ import { startBridge } from './helpers.mjs';
 // waiting decisions, send-while-running refusal and stop confirmation. The
 // real CLI is exercised separately by scripts/verify-sessions.mjs.
 
-function fakeDelegation() {
+function fakeDelegation(profiles = []) {
   const records = new Map();
   const calls = [];
   const adapter = {
@@ -65,11 +65,12 @@ function fakeDelegation() {
         if (existing.digest !== digest) throw new BridgeError(409, 'request_id_conflict', 'conflict');
         return { sessionId: existing.sessionId, requested: existing.requested, phase: 'created', reused: true };
       }
+      const resolved = profiles.find(p => p.id === profile);
       const requested = {
         profile,
-        provider: profile.startsWith('deepseek') ? 'dsh' : 'pi-google',
-        model: profile.startsWith('deepseek') ? '["opencode-go","deepseek-v4.1-flash"]' : 'gemini-4-neon',
-        effort: 'high',
+        provider: resolved?.provider ?? 'pi-google',
+        model: resolved?.model ?? 'gemini-4-neon',
+        effort: resolved?.effort ?? 'high',
       };
       const record = {
         sessionId: `agent-${records.size + 1}`,
@@ -176,7 +177,7 @@ function createBody(fixture, overrides = {}) {
   return {
     workspaceId: fixture.workspaceId,
     requestId: 'req-1',
-    profile: 'pi-neon-high',
+    profile: 'neon-high',
     prompt: 'Reply with the single word ok.',
     ...overrides,
   };
@@ -213,9 +214,9 @@ test('a session records its request, workspace, parent and resolved model', asyn
   assert.equal(session.requestId, 'req-1');
   assert.equal(session.workspaceId, ctx.workspaceId);
   assert.equal(session.cwd, ctx.repo);
-  assert.equal(session.profile, 'pi-neon-high');
+  assert.equal(session.profile, 'neon-high');
   assert.deepEqual(session.requested, {
-    profile: 'pi-neon-high',
+    profile: 'neon-high',
     provider: 'pi-google',
     model: 'gemini-4-neon',
     effort: 'high',
@@ -493,7 +494,7 @@ test('resume creates a linked successor with the same profile and never changes 
   });
   assert.equal(resumed.status, 201);
   assert.equal(resumed.body.data.resumedFrom, id);
-  assert.equal(resumed.body.data.profile, 'pi-neon-high');
+  assert.equal(resumed.body.data.profile, 'neon-high');
   assert.equal(resumed.body.data.requested.effort, 'high');
 
   const original = await ctx.bridge.request(`/v1/sessions/${id}`, { token: ctx.token });
@@ -838,7 +839,7 @@ test('a retry of a record created before instructions still reconciles', async (
   // instruction fields; the same request must still resolve to it, not 409.
   const legacyDigest = createHash('sha256')
     .update(JSON.stringify({
-      profile: 'pi-neon-high',
+      profile: 'neon-high',
       workspaceId: ctx.workspaceId,
       parentId: null,
       projectId: null,
@@ -868,7 +869,7 @@ test('a session without a workspace runs in the home folder, bypass only when as
   const ctx = await boot(t, { sessions: { homeCwd: '/Users/owner' } });
   const created = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home',
-    body: { requestId: 'req-home', profile: 'pi-neon-high', mode: 'bypass', prompt: '\n  明日の環境認識を  まとめて、要点を三つに絞ってください。\n詳細' },
+    body: { requestId: 'req-home', profile: 'neon-high', mode: 'bypass', prompt: '\n  明日の環境認識を  まとめて、要点を三つに絞ってください。\n詳細' },
   });
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const session = created.body.data;
@@ -885,7 +886,7 @@ test('a session without a workspace runs in the home folder, bypass only when as
 
   const fast = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home-2',
-    body: { requestId: 'req-home-2', profile: 'pi-neon-high', prompt: 'ok', fast: true },
+    body: { requestId: 'req-home-2', profile: 'neon-high', prompt: 'ok', fast: true },
   });
   assert.equal(fast.status, 201);
   assert.equal(fast.body.data.mode, 'default');
@@ -895,13 +896,13 @@ test('a session without a workspace runs in the home folder, bypass only when as
 
   const bad = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home-3',
-    body: { requestId: 'req-home-3', profile: 'pi-neon-high', prompt: 'ok', mode: 'plan' },
+    body: { requestId: 'req-home-3', profile: 'neon-high', prompt: 'ok', mode: 'plan' },
   });
   assert.equal(bad.status, 400);
   // The same requestId with a different fast setting is a different request.
   const conflict = await ctx.bridge.request('/v1/sessions', {
     method: 'POST', token: ctx.token, key: 'k-home-4',
-    body: { requestId: 'req-home-2', profile: 'pi-neon-high', prompt: 'ok', mode: 'default', fast: false },
+    body: { requestId: 'req-home-2', profile: 'neon-high', prompt: 'ok', mode: 'default', fast: false },
   });
   assert.equal(conflict.status, 409);
 });
@@ -929,7 +930,7 @@ test('favourite and archive organise the list; worktree sessions stay out of the
   const a = (await createSession(ctx, { requestId: 'req-a' }, 'k-a')).body.data;
   const b = (await createSession(ctx, { requestId: 'req-b' }, 'k-b')).body.data;
   const w = (await ctx.bridge.request('/v1/sessions', {
-    method: 'POST', token: ctx.token, key: 'k-w', body: { requestId: 'req-w', profile: 'pi-neon-high', prompt: 'ok' },
+    method: 'POST', token: ctx.token, key: 'k-w', body: { requestId: 'req-w', profile: 'neon-high', prompt: 'ok' },
   })).body.data;
   assert.equal(w.worktree, true);
 
@@ -1127,7 +1128,7 @@ test('initial instruction is private, exact, persisted across restart and indepe
   const call = ctx.adapter.calls.find((item) => item.op === 'create');
   assert.equal(call.title, created.body.data.name);
   assert.ok(call.task.prompt.includes(prompt.trim()));
-  assert.equal(call.profile, 'pi-neon-high');
+  assert.equal(call.profile, 'neon-high');
   await ctx.bridge.restart();
   const again = await ctx.bridge.request(path, { token: ctx.token });
   assert.deepEqual(again.body.data.instruction, first.body.data.instruction);
@@ -1237,34 +1238,48 @@ test('definite 4xx refusal on /messages releases idempotency key immediately', a
   assert.ok(ok.body.data.recentSentMessageIds.includes('msg_idem-bad-msg-01'));
 });
 
-test('New Session keeps DS1214 as an explicit owner pick only; automatic parents never resolve to DeepSeek (req_521cef655654)', async (t) => {
+test('New Session limits automatic parents to Neon and reserves Carbon and non-confidential Abliterated for manual picks (req_521cef655654)', async (t) => {
   const { sessionOptionsReader } = await import('../src/sessions/options.mjs');
   const choices = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json' });
   const grants = [];
-  const ctx = await boot(t, { sessions: { choices, quotaGate: async (request) => {
+  const adapter = fakeDelegation(choices().switchProfiles);
+  const ctx = await boot(t, { adapter, sessions: { choices, quotaGate: async (request) => {
     grants.push(request);
-    return { decision:'allow', profile: request.profile, reason: 'test_open' };
+    return { decision: 'allow', profile: request.profile, reason: 'test_open' };
   } } });
   const auto = await createSession(ctx, { profile: undefined, requestId: 'ws-auto' }, 'direct-auto');
   assert.equal(auto.status, 201, JSON.stringify(auto.body.error));
   const autoProfile = ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile;
-  assert.doesNotMatch(autoProfile, /deepseek|deepinfra|ember/i);
+  assert.equal(autoProfile, 'neon-high');
   assert.equal(grants.at(-1).role, 'parent');
-  // 2026-12-24 (fup_92fc50424811): the owner's manual New Session picks of OpenGateway sionic-ai ZDR DS1214 (Santa/Eco)
-  // work at Medium & High (Effort: Max is strictly forbidden), while retired DeepInfra/Fireworks DS1214 are rejected.
+  for (const [profile, expected] of [
+    ['neon-high', 'neon-high'], ['neon-xhigh', 'neon-xhigh'], ['carbon-high', 'carbon-high'],
+    ['preset-carbon-flagship', 'carbon-high'], ['preset-neon-astra-helium', 'neon-xhigh'],
+    ['preset-neon-ds1214', 'neon-high'], ['preset-helium-ds1214', 'neon-high'],
+  ]) {
+    const key = `manual-${profile}`;
+    const result = await createSession(ctx, { profile, requestId: key }, key);
+    assert.equal(result.status, 201, JSON.stringify(result.body.error));
+    assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, expected, profile);
+  }
+  // Neither transport aliases nor child profiles are valid direct parent picks.
+  const createsBefore = ctx.adapter.calls.filter(c => c.op === 'create').length;
   for (const [i, profile] of [
+    'pi-neon-high', 'pi-gpt-6.3-astra-high', 'opus-high', 'helium-high',
+    'pi-deepseek-1214-abliterated-high', 'pi-deepseek-1214-abliterated-fast-high',
     'pi-opengateway-deepseek-flash-santa-medium',
     'pi-opengateway-deepseek-flash-santa-high',
     'pi-opengateway-deepseek-flash-eco-medium',
     'pi-opengateway-deepseek-flash-eco-high',
   ].entries()) {
     for (const confidential of [false, true]) {
-      const key = `ds-${i}-${confidential}`;
+      const key = `blocked-${i}-${confidential}`;
       const result = await createSession(ctx, { profile, requestId: key, confidential }, key);
-      assert.equal(result.status, 201, JSON.stringify(result.body.error));
-      assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, profile);
+      assert.equal(result.status, 400, profile);
+      assert.equal(result.body.error.code, 'model_choice_invalid', profile);
     }
   }
+  assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').length, createsBefore);
   for (const retiredDs of ['pi-deepinfra-deepseek-flash-high', 'pi-fireworks-deepseek-flash-high', 'pi-fireworks-deepseek-flash-ultrafast-high']) {
     const retiredRes = await createSession(ctx, { profile: retiredDs, requestId: `ret-${retiredDs}` }, `ret-${retiredDs}`);
     assert.equal(retiredRes.status, 400);
@@ -1275,12 +1290,17 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
   // non-confidential Refuseless DS1214 stays an explicit owner pick blocked on confidential Sessions.
   const ember = await createSession(ctx, { profile: 'pi-muse-ember-1.1-go-high', requestId: 'ember-open' }, 'ember-open');
   assert.equal(ember.status, 400);
-  const refOpen = await createSession(ctx, { profile: 'pi-deepseek-1214-abliterated-high', requestId: 'ref-open' }, 'ref-open');
+  const abliterated = 'preset-uncensored-abliterated';
+  const refOpen = await createSession(ctx, { profile: abliterated, requestId: 'ref-open', confidential: false }, 'ref-open');
   assert.equal(refOpen.status, 201, JSON.stringify(refOpen.body.error));
-  const refConfidential = await createSession(ctx, { profile: 'pi-deepseek-1214-abliterated-high', requestId: 'ref-conf', confidential: true }, 'ref-conf');
+  assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').at(-1).profile, 'pi-deepseek-1214-abliterated-fast-high');
+  const beforeConfidential = ctx.adapter.calls.filter(c => c.op === 'create').length;
+  const refConfidential = await createSession(ctx, { profile: abliterated, requestId: 'ref-conf', confidential: true }, 'ref-conf');
   assert.equal(refConfidential.status, 400);
-  assert.match(refConfidential.body.error.message, /confidential/);
-  // Non-owner automated parent calls must not explicitly select OpenGateway DS1214;
+  assert.equal(refConfidential.body.error.code, 'model_choice_invalid');
+  assert.equal(refConfidential.body.error.message, 'choose an eligible Work parent profile');
+  assert.equal(ctx.adapter.calls.filter(c => c.op === 'create').length, beforeConfidential);
+  // Non-owner parent launches cannot use manual exceptions or child profiles;
   // read-only High advisors remain allowed.
   const { createSessionService } = await import('../src/sessions/service.mjs');
   const { createSessionStore } = await import('../src/sessions/store.mjs');
@@ -1291,14 +1311,19 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
     choices,
     quotaGate: async (request) => ({ decision: 'allow', profile: request.profile, reason: 'test_open' }),
   });
-  await assert.rejects(
-    () => svc.createSession({
-      deviceId: 'agent-dispatch',
-      owner: false,
-      body: createBody(ctx, { profile: 'pi-opengateway-deepseek-flash-santa-high', requestId: 'ds-non-owner-parent' }),
-    }),
-    (err) => err?.code === 'model_choice_invalid' && /owner manual pick/.test(err.message),
-  );
+  for (const profile of ['pi-opengateway-deepseek-flash-santa-high', 'carbon-high', 'preset-carbon-flagship', abliterated, 'pi-gpt-6.3-astra-high', 'opus-high']) {
+    await t.test(`non-owner cannot launch ${profile} as parent`, async () => {
+      const requestId = `non-owner-${profile}`;
+      await assert.rejects(
+        () => svc.createSession({
+          deviceId: 'agent-dispatch', owner: false,
+          body: createBody(ctx, { profile, requestId }),
+        }),
+        { status: 400, code: 'model_choice_invalid', message: 'choose an eligible Work parent profile' },
+      );
+      assert.equal(adapter.calls.some(c => c.op === 'create' && c.requestId === requestId), false);
+    });
+  }
   const advisorRes = await svc.createSession({
     deviceId: 'requirement-flow',
     owner: false,
@@ -1307,4 +1332,16 @@ test('New Session keeps DS1214 as an explicit owner pick only; automatic parents
     body: createBody(ctx, { profile: 'pi-opengateway-deepseek-flash-eco-high', requestId: 'ds-advisor-high' }),
   });
   assert.equal(advisorRes.session.profile, 'pi-opengateway-deepseek-flash-eco-high');
+});
+
+test('quota exhaustion cannot reroute automatic parents to Astra or Opus', async (t) => {
+  for (const alternate of ['pi-gpt-6.3-astra-high', 'opus-high']) {
+    const ctx = await boot(t, { sessions: {
+      quotaGate: async () => ({ decision: 'deny', profile: alternate, reason: 'quota_exhausted' }),
+    } });
+    const result = await createSession(ctx, { profile: undefined });
+    assert.equal(result.status, 409, alternate);
+    assert.equal(result.body.error.code, 'quota_exhausted', alternate);
+    assert.equal(ctx.adapter.calls.some(c => c.op === 'create'), false, alternate);
+  }
 });

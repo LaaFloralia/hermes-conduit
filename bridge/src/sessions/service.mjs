@@ -471,6 +471,7 @@ export function createSessionService({
       const manualPublic = isOwnerManualPick && !resumedFrom && !confidential && body.profile === PUBLIC_PRESET;
       const seat = automatic ? lookup(profile) : offered;
       if (!matchesWorkParent(launchProfileId, seat)
+        || (seat.id === 'carbon-high' && !isOwnerManualPick)
         || (presetSpec && (!validParentPreset(presetSpec) || presetSpec.parentProfile !== seat.id))
         || (launchProfileId === PUBLIC_PRESET && (!manualPublic || presetSpec?.id !== PUBLIC_PRESET))) {
         if (projectPin) throw conflict('project_default_unavailable', 'choose an eligible Work parent for this project');
