@@ -426,6 +426,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         checkReadout(app, "\(tag)-before", equals: "path=up;repair=0;manual=1;calls=0;preserve=0")
         if let dy {
             scrollUnder(retry, in: app, tag: tag)
+            XCTAssertTrue(retry.isHittable, "\(tag): a row behind Retry must not take its hit target")
             captureReconnect(app, "ios-reconnect-\(tag)-scrolled")
             let frame = retry.frame
             let point = retry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
