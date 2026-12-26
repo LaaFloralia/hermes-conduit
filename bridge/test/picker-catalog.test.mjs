@@ -22,10 +22,11 @@ const go = JSON.stringify(['opencode-go', flash]), refused = JSON.stringify(['re
 const goGroups = ['dsh-orchestrator', 'dsh-worker'];
 const hermesProviders = { claude: 'claude-subscription-directsdk-experimental', codex: 'openai-codex', antigravity: 'laa-agy', dsh: 'laa-dsh' };
 const fixture = {
-  employees: { providers: { claude: hermesProviders.claude, codex: hermesProviders.codex } },
-  models: Object.fromEntries([opus, sol, uncensored, 'claude-opus-5', 'gpt-6.1-sol', 'gpt-6-luna', flash].map((id) =>
+  employees: { providers: { claude: hermesProviders.claude, codex: hermesProviders.codex, antigravity: 'laa-agy' } },
+  models: Object.fromEntries([opus, sol, uncensored, 'claude-opus-5', 'gpt-6.1-sol', 'gpt-6-luna', flash, 'gemini-4-neon'].map((id) =>
     [id, { modelId: id, label: id }])),
   profiles: {
+    'neon-high': profile('antigravity', 'gemini-4-neon', 'high'),
     'opus-medium': profile('claude', opus, 'medium'), 'opus-high': profile('claude', opus),
     'sol-medium': profile('codex', sol, 'medium'), 'sol-high': profile('codex', sol),
     'opus-xhigh': profile('claude', opus, 'xhigh', true),
@@ -42,10 +43,11 @@ const fixture = {
   ],
   dispatch: { manual_profiles: ['gpt-api-high', 'claude-api-high', 'uncensored-high'] },
   picker: {
-    defaultProfile: 'opus-medium',
+    defaultProfile: 'neon-high',
     harnesses: [group('hermes', 'Hermes', 0), group('codex', 'Codex', 20), group('pi', 'Pi', 30), group('dsh-refuseless', 'Refuseless', 50), group('claude', 'Claude Code', 10),
-      group('dsh-orchestrator', 'DSH Orchestrator', 35), group('dsh-worker', 'DSH Worker', 40)],
+      group('antigravity', 'Antigravity', 15), group('dsh-orchestrator', 'DSH Orchestrator', 35), group('dsh-worker', 'DSH Worker', 40)],
     models: [model('claude', opus, ['opus-medium'], 'medium'), model('codex', sol, ['sol-medium'], 'medium'),
+      model('antigravity', 'gemini-4-neon', ['neon-high'], 'high'),
       ...goGroups.map((id) => model(id, flash, ['deepseek-flash-high', 'deepseek-flash-max'], 'high')),
       model('dsh-refuseless', uncensored, ['uncensored-high'], 'high', ['session'])],
   },
@@ -64,7 +66,7 @@ test('HQ Codex rows project Pi and Codex Fast without changing wire routes or Ch
     gptIds.map((id) => [id, 'codex', 'codex', undefined]));
   assert.deepEqual(gptRoutes(moved).map(({ model, provider, harnessId, harness, fastHarness }) => [model, provider, harnessId, harness, fastHarness]),
     gptIds.map((id) => [id, 'codex', 'pi', 'pi', 'codex']));
-  assert.deepEqual(moved.profiles.filter(({ id }) => id === 'sol-medium').map(({ provider, harness, fastHarness, fast }) =>
+  assert.deepEqual(moved.switchProfiles.filter(({ id }) => id === 'sol-medium').map(({ provider, harness, fastHarness, fast }) =>
     [provider, harness, fastHarness, fast]), [['codex', 'pi', 'codex', true]]);
   assert.deepEqual(moved.chat, anchored.chat);
   const chatSol = moved.chat.models.find(({ model }) => model === sol);
@@ -137,11 +139,17 @@ test('Bridge HTTP lane returns only HQ options in both response variants', async
   };
   const options = await read('?catalogOnly=true');
   assert.deepEqual(await read(''), options);
-  assert.equal(options.defaultProfile, 'opus-medium');
+  assert.equal(options.defaultProfile, 'neon-high');
   assert.equal(options.defaultMode, 'bypass');
-  const ids = [opus, sol, go, ...(stage ? ['claude-mythos-5-2', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gemini-4-neon', 'gemini-4-hydrogen'] : [])].sort();
-  for (const field of ['models', 'profiles', 'efforts']) assert.deepEqual([...new Set(options[field].map((row) => row.model))].sort(), ids, field);
-  for (const field of ['profiles', 'switchProfiles', 'efforts', 'models']) {
+  const ids = [opus, sol, go, ...(stage ? ['claude-mythos-5-2', 'gpt-6.2-astra', 'gpt-6.1-terra', 'gemini-4-neon', 'gemini-4-hydrogen'] : ['gemini-4-neon'])].sort();
+  for (const field of ['models', 'efforts']) assert.deepEqual([...new Set(options[field].map((row) => row.model))].sort(), ids, field);
+  assert.deepEqual([...new Set(options.switchProfiles.map((row) => row.model))].sort(), ids, 'switchProfiles');
+  if (stage) {
+    assert.ok(options.profiles.every((p) => ['neon-high', 'neon-xhigh', 'carbon-high', 'preset-uncensored-abliterated'].includes(p.id)));
+  } else {
+    assert.deepEqual(options.profiles.map((p) => p.id), ['neon-high']);
+  }
+  for (const field of ['switchProfiles', 'efforts', 'models']) {
     for (const id of [opus, sol]) {
       const rows = options[field].filter(({ model }) => model === id);
       assert.deepEqual(rows.flatMap(({ effort, efforts }) => efforts ?? [effort]), ['medium'], `${field} ${id}`);
@@ -152,7 +160,7 @@ test('Bridge HTTP lane returns only HQ options in both response variants', async
   ]);
   assert.deepEqual(options.models.filter(({ model }) => model === go).map(({ harnessId, provider, efforts, defaultEffort, manual }) =>
     [harnessId, provider, efforts, defaultEffort, manual]), goGroups.map((id) => [id, 'dsh', ['high', 'max'], 'high', true]));
-  assert.deepEqual(options.profiles.filter(({ model }) => model === go).map(({ id }) => id), ['deepseek-flash-high', 'deepseek-flash-max']);
+  assert.deepEqual(options.switchProfiles.filter(({ model }) => model === go).map(({ id }) => id), ['deepseek-flash-high', 'deepseek-flash-max']);
   assert.deepEqual(options.efforts.filter(({ model }) => model === go), [{ provider: 'dsh', model: go, efforts: ['high', 'max'], defaultEffort: 'high' }]);
   assert.ok(!options.models.some(({ model }) => model === refused), 'retired Refuseless is never exposed');
   assert.deepEqual(options.chat.harnesses, [{ id: 'hermes', name: 'Hermes', order: 0, kind: 'hermes' }]);
@@ -178,25 +186,54 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   const modelsFile = join(root, 'models.json');
   const stage = process.env.D23_STAGE_HQ_MODELS;
   const current = stage ? JSON.parse(readFileSync(stage, 'utf8')) : structuredClone(fixture);
-  const hydrogen = 'gemini-4-hydrogen';
-  current.models[hydrogen] = { modelId: hydrogen, label: hydrogen };
-  current.profiles['hydrogen-high'] = profile('antigravity', hydrogen, 'high');
-  current.picker.harnesses.push(group('antigravity', 'Antigravity', 15));
-  current.picker.models.push(model('antigravity', hydrogen, ['hydrogen-high'], 'high'));
+  const PUBLIC_PRESET = 'preset-uncensored-abliterated';
+  const PUBLIC_PARENT = 'pi-deepseek-1214-abliterated-fast-high';
+  const carbon = 'gemini-4-carbon';
+  const uncensoredFast = 'deepseek-v4.1-flash-abliterated-fast';
+  const ensureModel = (table, key, modelId, extra = {}) => { table.models[key] ??= { modelId, label: modelId, ...extra }; };
+  const ensurePool = (table, key, status) => { table.pools ??= {}; table.pools[key] ??= { status }; };
+  const ensureProfile = (table, id, def) => { table.profiles[id] ??= def; };
+  const ensureHarness = (table, id, name, order) => {
+    if (!table.picker.harnesses.some((h) => h.id === id)) table.picker.harnesses.push(group(id, name, order));
+  };
+  const ensurePickerModel = (table, harnessId, modelId, profileId, defaultEffort) => {
+    let row = table.picker.models.find((r) => r.harnessId === harnessId && r.model === modelId);
+    if (!row) { row = model(harnessId, modelId, [], defaultEffort); table.picker.models.push(row); }
+    if (!row.profiles.includes(profileId)) row.profiles.push(profileId);
+  };
+  const removePickerProfile = (table, profileId) => {
+    for (const row of table.picker.models) row.profiles = row.profiles.filter((id) => id !== profileId);
+  };
+  ensurePool(current, 'google-ai-ultra', 'active');
+  ensurePool(current, 'refuseless', 'manual');
+  ensureModel(current, 'gemini-4-neon', 'gemini-4-neon');
+  ensureModel(current, carbon, carbon);
+  ensureModel(current, 'deepseek-uncensored-fast', uncensoredFast, { uncensored: true });
+  ensureProfile(current, 'neon-high', { harness: 'antigravity', model: 'gemini-4-neon', effort: 'high', pool: 'google-ai-ultra' });
+  ensureProfile(current, 'neon-xhigh', { harness: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh', pool: 'google-ai-ultra' });
+  ensureProfile(current, 'carbon-high', { harness: 'antigravity', model: carbon, effort: 'high', pool: 'google-ai-ultra', manual: true });
+  ensureProfile(current, PUBLIC_PARENT, { harness: 'pi-refuseless', model: 'deepseek-uncensored-fast', effort: 'high', pool: 'refuseless', manual: true, gate: false, nonConfidential: true, uncensored: true });
+  ensureHarness(current, 'antigravity', 'Antigravity', 15);
+  ensurePickerModel(current, 'antigravity', 'gemini-4-neon', 'neon-high', 'high');
+  current.picker.defaultProfile = 'neon-high';
+  // The current catalog offers only the canonical Neon parent; the other seats
+  // remain resolvable for stored pins/resumes but are no longer published.
+  removePickerProfile(current, 'neon-xhigh');
+  removePickerProfile(current, 'carbon-high');
+  current.orchestratorPresets = [];
   const old = structuredClone(current);
-  old.picker.models.find((row) => row.model === opus).profiles.push('opus-high', 'opus-xhigh');
-  old.picker.models.find((row) => row.model === sol).profiles.push('sol-high');
-  current.dispatch.manual_profiles.push('sol-high');
+  ensurePickerModel(old, 'antigravity', 'gemini-4-neon', 'neon-xhigh', 'high');
+  ensurePickerModel(old, 'antigravity', carbon, 'carbon-high', 'high');
+  old.orchestratorPresets = [{ id: PUBLIC_PRESET, label: 'DS1214 Abliterated Fast', harnessId: 'pi', parentProfile: PUBLIC_PARENT, manual: true, nonConfidential: true, uncensored: true }];
   writeFileSync(modelsFile, JSON.stringify(old));
   const calls = [];
   const requestedRoutes = {
-    'hydrogen-high': { provider: 'antigravity', model: hydrogen, effort: 'high' },
-    'opus-medium': { provider: 'claude', model: opus, effort: 'medium' },
-    'opus-high': { provider: 'claude', model: opus, effort: 'high' },
-    'opus-xhigh': { provider: 'claude', model: opus, effort: 'xhigh' },
-    'sol-high': { provider: 'codex', model: sol, effort: 'high' },
+    'neon-high': { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    'neon-xhigh': { provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+    'carbon-high': { provider: 'antigravity', model: carbon, effort: 'high' },
+    [PUBLIC_PARENT]: { provider: 'pi-refuseless', model: uncensoredFast, effort: 'high' },
   };
-  const pinned = { id: 'project-a', defaultProfile: 'opus-xhigh' };
+  const pinned = { id: 'project-a', defaultProfile: 'neon-xhigh' };
   const unpinned = { id: 'project-b' };
   const choices = sessionOptionsReader({ file: modelsFile });
   const sessions = createSessionService({
@@ -210,13 +247,13 @@ test('Bridge create enforces published choices while preserving trusted legacy p
       stop: async () => ({ daemonStatus: 'stopped' }),
     },
   });
-  const create = (body) => sessions.createSession({ deviceId: 'fixture-device', body });
-  const resume = (id, body) => sessions.resumeSession({ id, body, key: `resume-${id}`, deviceId: 'fixture-device' });
+  const create = (body, owner = false) => sessions.createSession({ deviceId: 'fixture-device', owner, body });
+  const resume = (id, body) => sessions.resumeSession({ id, body, key: `resume-${id}`, deviceId: 'fixture-device', owner: true });
   const createBody = (requestId, projectId, extras = {}) => ({ requestId, prompt: 'fixture only', projectId, mode: 'bypass', fast: false, ...extras });
   const legacy = [];
-  for (const profile of ['opus-high', 'opus-xhigh', 'sol-high']) {
+  for (const profile of ['neon-xhigh', 'carbon-high', PUBLIC_PRESET]) {
     const body = createBody(`legacy-${profile}`, unpinned.id, { profile });
-    const reply = await create(body);
+    const reply = await create(body, true);
     assert.equal(reply.created, true);
     const id = reply.session.id;
     const stopped = await sessions.stopSession(id);
@@ -225,10 +262,10 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   }
   writeFileSync(modelsFile, JSON.stringify(current));
   const catalog = choices();
-  assert.equal(catalog.defaultProfile, 'opus-medium');
+  assert.equal(catalog.defaultProfile, 'neon-high');
   const defaultWire = catalog.profiles.find(({ id }) => id === catalog.defaultProfile);
-  assert.deepEqual([defaultWire.id, defaultWire.provider, defaultWire.model, defaultWire.effort], ['opus-medium', 'claude', opus, 'medium']);
-  assert.ok(!catalog.profiles.some(({ id }) => ['opus-high', 'opus-xhigh', 'sol-high'].includes(id)));
+  assert.deepEqual([defaultWire.id, defaultWire.provider, defaultWire.model, defaultWire.effort], ['neon-high', 'antigravity', 'gemini-4-neon', 'high']);
+  assert.ok(!catalog.profiles.some(({ id }) => ['neon-xhigh', 'carbon-high', PUBLIC_PRESET].includes(id)));
 
   const implicit = createBody('unpinned', unpinned.id, { prompt: 'patch x.mjs' });
   const automatic = await create(implicit);
@@ -236,7 +273,7 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   const app = await create(createBody('current-app', unpinned.id, { profile: defaultWire.id }));
   const savedBody = createBody('saved-project', pinned.id);
   const project = await create(savedBody);
-  for (const [reply, profile] of [[automatic, 'hydrogen-high'], [app, 'opus-medium'], [project, 'opus-xhigh']]) {
+  for (const [reply, profile] of [[automatic, 'neon-high'], [app, 'neon-high'], [project, 'neon-xhigh']]) {
     assert.equal(reply.created, true);
     assert.equal(reply.session.profile, profile);
     assert.deepEqual(reply.session.requested, { profile, ...requestedRoutes[profile] });
@@ -259,13 +296,13 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   for (const { id } of legacy.slice(1)) {
     await assert.rejects(resume(id, { message: 'fixture continuation' }), { status: 400, code: 'model_choice_invalid' });
   }
-  assert.deepEqual(calls, ['opus-high', 'opus-xhigh', 'sol-high', 'hydrogen-high', 'opus-medium', 'opus-xhigh', 'opus-high']);
+  assert.deepEqual(calls, ['neon-xhigh', 'carbon-high', PUBLIC_PARENT, 'neon-high', 'neon-high', 'neon-xhigh', 'neon-xhigh']);
   const { retainedProfile: retained } = choices;
-  assert.equal(retained('opus-high'), null);
-  assert.equal(retained('opus-high', { sameProfileResume: true }).model, opus);
-  assert.equal(retained('opus-xhigh', { sameProfileResume: true }), null);
-  assert.equal(retained('sol-high', { sameProfileResume: true }), null);
-  assert.equal(retained('opus-xhigh', { savedPin: true }).model, opus);
+  assert.equal(retained('neon-xhigh'), null);
+  assert.equal(retained('neon-xhigh', { sameProfileResume: true }).model, 'gemini-4-neon');
+  assert.equal(retained('carbon-high', { sameProfileResume: true }), null);
+  assert.equal(retained(PUBLIC_PARENT, { sameProfileResume: true }), null);
+  assert.equal(retained('neon-xhigh', { savedPin: true }).model, 'gemini-4-neon');
   const movedDefault = structuredClone(current);
   movedDefault.picker.defaultProfile = 'sol-medium';
   writeFileSync(modelsFile, JSON.stringify(movedDefault));
@@ -273,9 +310,9 @@ test('Bridge create enforces published choices while preserving trusted legacy p
   const retry = await create(implicit);
   assert.equal(retry.created, false);
   assert.equal(retry.session.id, automatic.session.id);
-  assert.equal(retry.session.profile, 'hydrogen-high');
-  assert.equal(pinned.defaultProfile, 'opus-xhigh');
-  delete movedDefault.profiles['opus-xhigh'];
+  assert.equal(retry.session.profile, 'neon-high');
+  assert.equal(pinned.defaultProfile, 'neon-xhigh');
+  delete movedDefault.profiles['neon-xhigh'];
   writeFileSync(modelsFile, JSON.stringify(movedDefault));
   const replayPin = await create(savedBody);
   assert.equal(replayPin.created, false);
@@ -371,7 +408,7 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
     },
   };
   const options = sessionOptionsFrom(table, () => ({ available: true }));
-  assert.equal(options.defaultProfile, 'opus-medium');
+  assert.equal(options.defaultProfile, 'neon-high');
   assert.deepEqual(options.harnesses.map((h) => h.id), ['antigravity', 'pi', 'deepseek']);
   assert.ok(!options.models.some((m) => m.provider === 'devin'), 'retired Devin excluded');
   assert.ok(options.models.every((m) => m.billing === undefined), 'explanatory billing subtitles removed (2026-12-20)');
@@ -402,7 +439,8 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
     ['gpt-oss-120b-medium', ['medium'], true, undefined, ['session'], undefined],
   ]);
   assert.ok(!options.chat.models.some((m) => m.provider === 'antigravity' && m.model !== 'gemini-4-neon' && m.model !== 'gemini-4-hydrogen'));
-  assert.equal(options.switchProfiles.length, options.profiles.length);
+  assert.deepEqual(options.profiles.map((p) => p.id), ['neon-high']);
+  assert.ok(options.switchProfiles.length > options.profiles.length);
   // DeepSeek or API can never be accepted as picker defaultProfile.
   const badDefault = structuredClone(table);
   badDefault.picker.defaultProfile = 'deepseek-flash-high';
@@ -540,26 +578,31 @@ test('Refuseless DS1214 restore stays owner-only manual, gate:false, and blocks 
   const root = mkdtempSync(join(tmpdir(), 'd23-refuseless-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const modelsFile = join(root, 'models.json');
+  const PUBLIC_PRESET = 'preset-uncensored-abliterated';
+  const PUBLIC_PARENT = 'pi-deepseek-1214-abliterated-fast-high';
   const table = {
     models: {
-      'claude-opus-5-5': { label: 'Claude Opus 5.5', modelId: 'claude-opus-5-5' },
-      'deepseek-uncensored': { label: 'DS1214 Abliterated — DeepSeek V4.1 Flash Abliterated', modelId: 'deepseek-v4.1-flash-abliterated' },
+      'gemini-4-neon': { label: 'Gemini 4 Neon', modelId: 'gemini-4-neon' },
+      'deepseek-uncensored-fast': { label: 'DS1214 Abliterated Fast — DeepSeek V4.1 Flash Abliterated Fast', modelId: 'deepseek-v4.1-flash-abliterated-fast', uncensored: true },
+    },
+    pools: {
+      'google-ai-ultra': { status: 'active' },
+      refuseless: { status: 'manual' },
     },
     profiles: {
-      'opus-medium': { model: 'claude-opus-5-5', harness: 'claude', effort: 'medium' },
-      'pi-deepseek-1214-abliterated-high': { model: 'deepseek-uncensored', harness: 'pi-refuseless', effort: 'high', manual: true, gate: false },
+      'neon-high': { model: 'gemini-4-neon', harness: 'antigravity', effort: 'high', pool: 'google-ai-ultra' },
+      [PUBLIC_PARENT]: { model: 'deepseek-uncensored-fast', harness: 'pi-refuseless', effort: 'high', pool: 'refuseless', manual: true, gate: false, nonConfidential: true, uncensored: true },
     },
     entrances: [
-      { kind: 'work', status: 'active', work: { provider: 'claude', model: '{{id:claude-opus-5-5}}', thinking: 'medium' } },
-      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:deepseek-uncensored}}', thinking: 'high' } },
+      { kind: 'work', status: 'manual', work: { provider: 'pi-refuseless', model: '{{id:deepseek-uncensored-fast}}', thinking: 'high' } },
     ],
-    employees: { providers: { claude: 'claude-subscription-directsdk-experimental', 'pi-refuseless': 'laa-pi' } },
+    employees: { providers: { antigravity: 'laa-agy', 'pi-refuseless': 'laa-pi' } },
+    orchestratorPresets: [{ id: PUBLIC_PRESET, label: 'DS1214 Abliterated Fast', harnessId: 'pi', parentProfile: PUBLIC_PARENT, manual: true, nonConfidential: true, uncensored: true }],
     picker: {
-      defaultProfile: 'opus-medium',
-      harnesses: [group('hermes', 'Hermes', 0), group('claude', 'Claude', 2), group('pi', 'Pi', 3)],
+      defaultProfile: 'neon-high',
+      harnesses: [group('hermes', 'Hermes', 0), group('antigravity', 'Antigravity', 1), group('pi', 'Pi', 3)],
       models: [
-        model('claude', 'claude-opus-5-5', ['opus-medium'], 'medium', ['session', 'chat']),
-        model('pi', 'deepseek-uncensored', ['pi-deepseek-1214-abliterated-high'], 'high', ['session', 'chat']),
+        model('antigravity', 'gemini-4-neon', ['neon-high'], 'high', ['session', 'chat']),
       ],
     },
   };
@@ -573,9 +616,9 @@ test('Refuseless DS1214 restore stays owner-only manual, gate:false, and blocks 
     adapter: {
       create: async ({ requestId, profile }) => ({
         sessionId: requestId,
-        requested: profile === 'pi-deepseek-1214-abliterated-high'
-          ? { profile, provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated', effort: 'high' }
-          : { profile, provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' },
+        requested: profile === PUBLIC_PARENT
+          ? { profile, provider: 'pi-refuseless', model: 'deepseek-v4.1-flash-abliterated-fast', effort: 'high' }
+          : { profile, provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
       }),
       stop: async () => ({ daemonStatus: 'stopped' }),
     },
@@ -583,20 +626,20 @@ test('Refuseless DS1214 restore stays owner-only manual, gate:false, and blocks 
   const body = (requestId, profile, extras = {}) => ({
     requestId, prompt: 'fixture only', profile, mode: 'bypass', fast: false, ...extras,
   });
-  const ownerCreate = await sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-owner', 'pi-deepseek-1214-abliterated-high') });
+  const ownerCreate = await sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-owner', PUBLIC_PRESET) });
   assert.equal(ownerCreate.created, true);
   assert.equal(ownerCreate.session.requested.provider, 'pi-refuseless');
   assert.deepEqual(gateCalls, [], 'Refuseless manual route must bypass quota gate (gate:false)');
-  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: false, body: body('ref-nonowner', 'pi-deepseek-1214-abliterated-high') }),
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: false, body: body('ref-nonowner', PUBLIC_PRESET) }),
     { status: 400, code: 'model_choice_invalid' });
-  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, flow: true, body: body('ref-flow', 'pi-deepseek-1214-abliterated-high') }),
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, flow: true, body: body('ref-flow', PUBLIC_PRESET) }),
     { status: 400, code: 'model_choice_invalid' });
-  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-confidential', 'pi-deepseek-1214-abliterated-high', { confidential: true }) }),
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-confidential', PUBLIC_PRESET, { confidential: true }) }),
     { status: 400, code: 'model_choice_invalid' });
-  const parent = await sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-parent', 'opus-medium') });
-  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-child', 'pi-deepseek-1214-abliterated-high', { parentId: parent.session.id }) }),
+  const parent = await sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-parent', 'neon-high') });
+  await assert.rejects(sessions.createSession({ deviceId: 'fixture-device', owner: true, body: body('ref-child', PUBLIC_PRESET, { parentId: parent.session.id }) }),
     { status: 400, code: 'model_choice_invalid' });
-  assert.deepEqual(gateCalls, ['opus-medium'], 'only the ordinary parent launch consults quotaGate');
+  assert.deepEqual(gateCalls, ['neon-high'], 'only the ordinary parent launch consults quotaGate');
 });
 
 test('Antigravity Orchestrator (Neon) is exposed as a distinct manual-only Session option bounded to Antigravity', () => {
@@ -644,7 +687,7 @@ test('Antigravity Orchestrator (Neon) is exposed as a distinct manual-only Sessi
   assert.equal(orch.manual, true);
   assert.equal(orch.metered, undefined);
   assert.equal(orch.billing, undefined);
-  const orchProfile = opt.profiles.find((p) => p.id === 'neon-orchestrator');
+  const orchProfile = opt.switchProfiles.find((p) => p.id === 'neon-orchestrator');
   assert.equal(orchProfile.manual, true);
   assert.equal(orchProfile.metered, false);
   // Bounded to Antigravity only: Pi orchestrator entry is dropped and Staff Chat never includes Orchestrator.

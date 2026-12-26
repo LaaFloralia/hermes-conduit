@@ -683,9 +683,9 @@ test('legacy session creation and retry keep one project; the local CLI can atta
   let launches = 0;
   const api = await startBridge({ sessions: {
     adapter: {
-      create: async () => ({ sessionId: `delegate-${++launches}`, requested: { model: 'test-model' } }), status: async () => ({}),
+      create: async () => ({ sessionId: `delegate-${++launches}`, requested: { profile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' } }), status: async () => ({}),
     },
-    options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'test-model', effort: 'medium' }] }),
+    options: () => ({ profiles: [{ id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }] }),
     quotaGate: async () => ({ decision: 'allow' }),
   } });
   t.after(() => api.close());
@@ -696,7 +696,7 @@ test('legacy session creation and retry keep one project; the local CLI can atta
     method: 'POST', token, key: 'add', headers: { 'if-match': p.etag }, body: { title: 'Check', source: 'owner' },
   })).body.data;
   const reqId = requirement.requirements[0].id;
-  const body = { requestId: 'app-v1-fallback', profile: 'opus-medium', prompt: 'legacy no project' };
+  const body = { requestId: 'app-v1-fallback', profile: 'neon-high', prompt: 'legacy no project' };
   const legacy = await api.request('/v1/sessions', { method: 'POST', token, key: 'legacy', body });
   assert.equal(legacy.status, 201);
   assert.equal(legacy.body.data.projectId, DEFAULT_PROJECT_ID);

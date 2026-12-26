@@ -407,28 +407,32 @@ test('directory sync of imported sessions derives provider switching from runtim
 
 test('project defaults persist with ETag, reject unlisted choices and feed new sessions while explicit choices win', async (t) => {
   const creates = [];
-  const api = await startBridge({ sessions: { options: choices, adapter: {
-    create: async (input) => { creates.push(input); return { sessionId: `a-${creates.length}`, requested: profiles.find((p) => p.id === input.profile), phase: 'created' }; },
+  const parentProfiles = [
+    { id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    { id: 'neon-xhigh', provider: 'antigravity', model: 'gemini-4-neon', effort: 'xhigh' },
+  ];
+  const api = await startBridge({ sessions: { options: () => ({ profiles: parentProfiles }), adapter: {
+    create: async (input) => { creates.push(input); return { sessionId: `a-${creates.length}`, requested: parentProfiles.find((p) => p.id === input.profile), phase: 'created' }; },
   } } });
   t.after(() => api.close());
   const token = await api.token();
-  const created = await api.request('/v1/projects', { method: 'POST', token, key: 'project-create', body: { name: 'default check', defaultProfile: profiles[0].id } });
+  const created = await api.request('/v1/projects', { method: 'POST', token, key: 'project-create', body: { name: 'default check', defaultProfile: parentProfiles[0].id } });
   assert.equal(created.status, 201);
   const id = created.body.data.id;
   const path = `/v1/projects/${id}`;
   const patch = (body, etag, key) => api.request(path, { method: 'PATCH', token, key, headers: { 'if-match': etag }, body });
-  const updated = await patch({ defaultProfile: profiles[1].id }, '"1"', 'default-update');
-  assert.equal(updated.status, 200); assert.equal(updated.body.data.defaultProfile, profiles[1].id);
+  const updated = await patch({ defaultProfile: parentProfiles[1].id }, '"1"', 'default-update');
+  assert.equal(updated.status, 200); assert.equal(updated.body.data.defaultProfile, parentProfiles[1].id);
   assert.equal(updated.body.data.instructionVersion, 0);
-  assert.equal((await patch({ defaultProfile: profiles[0].id }, '"1"', 'stale')).status, 412);
+  assert.equal((await patch({ defaultProfile: parentProfiles[0].id }, '"1"', 'stale')).status, 412);
   assert.equal((await patch({ defaultProfile: 'unlisted' }, '"2"', 'unlisted')).status, 400);
   const make = (requestId, extra = {}) => api.request('/v1/sessions', { method: 'POST', token, key: requestId,
     body: { requestId, projectId: id, prompt: 'verify default', ...extra } });
   const inherited = await make('default-inherited');
   assert.equal(inherited.status, 201, JSON.stringify(inherited.body));
-  assert.equal(creates.at(-1).profile, profiles[1].id);
-  assert.equal((await make('default-explicit', { profile: profiles[0].id })).status, 201);
-  assert.equal(creates.at(-1).profile, profiles[0].id);
+  assert.equal(creates.at(-1).profile, parentProfiles[1].id);
+  assert.equal((await make('default-explicit', { profile: parentProfiles[0].id })).status, 201);
+  assert.equal(creates.at(-1).profile, parentProfiles[0].id);
   assert.equal((await patch({ defaultProfile: null }, '"2"', 'clear')).body.data.defaultProfile, null);
 });
 

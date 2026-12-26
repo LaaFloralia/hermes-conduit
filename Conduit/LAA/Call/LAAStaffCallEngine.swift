@@ -248,7 +248,12 @@ final class LAAStaffCallEngineStore {
 
     /// The engine a plan made without asking the Mac uses (a widget launch,
     /// the voice picker): the first one switched on in the last answer.
-    var engine: VoiceCallEngine { config.candidates.first ?? .localLive }
+    var engine: VoiceCallEngine {
+        // Consent follows the selected phone mode, not API-key availability.
+        // Dialing still requires fresh subscription status and positive quota.
+        if config.mode == .gptLiveAPI { return .gptLive }
+        return config.candidates.first ?? .localLive
+    }
 
     /// Asks the Mac with TTL caching and single-flight deduplication.
     /// A failure, an older Bridge (404), a timeout or an answer naming no engine

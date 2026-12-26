@@ -263,7 +263,7 @@ test('projects and sessions carry refs from creation, and archiving releases the
     async create() {
       return {
         sessionId: 'agent-1',
-        requested: { profile: 'opus-medium', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' },
+        requested: { profile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
         phase: 'created',
         reused: false,
       };
@@ -276,7 +276,7 @@ test('projects and sessions carry refs from creation, and archiving releases the
     workspace: { roots: [dir], gitRun: async () => '' },
     sessions: {
       adapter, pollMs: 25,
-      options: () => ({ profiles: [{ id: 'opus-medium', provider: 'claude', model: 'claude-sonnet-5-5', effort: 'high' }] }),
+      options: () => ({ profiles: [{ id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }] }),
       quotaGate: async () => ({ decision: 'allow' }),
     },
     refs: (stateDir) => createRefService({ file: join(stateDir, 'refs.json') }),
@@ -297,7 +297,7 @@ test('projects and sessions carry refs from creation, and archiving releases the
 
   const session = await bridge.request('/v1/sessions', {
     method: 'POST', token, key: 's1',
-    body: { workspaceId, requestId: 'req-1', profile: 'opus-medium', prompt: 'Reply with ok.' },
+    body: { workspaceId, requestId: 'req-1', profile: 'neon-high', prompt: 'Reply with ok.' },
   });
   assert.equal(session.status, 201, JSON.stringify(session.body));
   assert.equal(session.body.data.ref, 'S1');

@@ -58,7 +58,7 @@ function fakeAdapter() {
       this.calls.push(spec);
       return {
         sessionId: `00000000-0000-4000-8000-${String(seq).padStart(12, '0')}`,
-        requested: { provider: 'claude', model: 'claude-opus-4-6', effort: 'high' },
+        requested: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
       };
     },
   };
@@ -72,8 +72,8 @@ async function boot(t) {
       adapter,
       quotaGate: () => ({ decision: 'allow' }),
       options: () => ({
-        defaultProfile: 'opus-high',
-        profiles: [{ id: 'opus-high', provider: 'claude', model: 'claude-opus-4-6', effort: 'high', available: true }],
+        defaultProfile: 'neon-high',
+        profiles: [{ id: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high', available: true }],
       }),
     },
     flow: {
@@ -81,7 +81,7 @@ async function boot(t) {
         tickMs: 60_000, retryMs: 60_000, maxRunningPackages: 1, maxRework: 1,
         staff: { rosterFile: '/nonexistent', min: 0, max: 0, timeoutMs: 1000, outputLimitBytes: 4096, hermesBin: '/nonexistent' },
         advisor: { enabled: false, order: [] },
-        implementation: { defaultProfile: 'opus-high', allowedProfiles: ['opus-high'] },
+        implementation: { defaultProfile: 'neon-high', allowedProfiles: ['neon-high'] },
         session: { mode: 'bypass' },
         inbox: { leaseMs: 60_000, maxAttempts: 2, verifyOrigins: ['hermes-conduit'], offerOpenDecisions: false },
       },
@@ -159,7 +159,7 @@ test('Path 1 & 2: locked requirement blocks all start entrypoints and rejects AI
       requestId: 'ses-block-1',
       projectId: project.id,
       requirementId: reqRow.id,
-      profile: 'opus-high',
+      profile: 'neon-high',
       prompt: 'start session for locked requirement',
     },
   });
@@ -296,7 +296,7 @@ test('Path 3: owner approval via Path A (UI device) and Path B (Monet owner inst
     method: 'POST', token, key: 's-ok-a',
     body: {
       requestId: 'ses-ok-a', projectId: project.id, requirementId: reqRow.id,
-      profile: 'opus-high', prompt: 'run approved requirement',
+      profile: 'neon-high', prompt: 'run approved requirement',
     },
   });
   assert.equal(sesA.status, 201);
@@ -372,7 +372,7 @@ test('Path 4: existing unlocked requirements remain fully backward-compatible an
     method: 'POST', token, key: 's-ok-4',
     body: {
       requestId: 'ses-ok-4', projectId: project.id, requirementId: reqRow.id,
-      profile: 'opus-high', prompt: 'ordinary session',
+      profile: 'neon-high', prompt: 'ordinary session',
     },
   });
   assert.equal(ses.status, 201);

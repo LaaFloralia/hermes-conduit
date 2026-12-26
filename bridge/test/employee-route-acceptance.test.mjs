@@ -178,29 +178,31 @@ test('h1: Astra enforces its four permitted owner choices (Max banned), Neon rea
   const table = buildAcceptanceRegistry();
   const options = sessionOptionsFrom(table);
 
-  const astraProfiles = options.profiles.filter((p) => p.model === 'gpt-6.3-astra');
+  // New Work parents are limited to the canonical Neon seats; the wider catalog stays in switchProfiles.
+  assert.deepEqual(options.profiles.map((p) => p.id), ['neon-high', 'neon-xhigh']);
+  const astraProfiles = options.switchProfiles.filter((p) => p.model === 'gpt-6.3-astra');
   assert.deepEqual(astraProfiles.map((p) => p.effort), ['low', 'medium', 'high', 'xhigh']);
   table.models['gpt-6.3-astra'].effortPolicy.allowed = ['high', 'xhigh'];
-  assert.deepEqual(sessionOptionsFrom(table).profiles.filter(p => p.provider === 'pi').map(p => p.effort), ['high', 'xhigh']);
+  assert.deepEqual(sessionOptionsFrom(table).switchProfiles.filter(p => p.provider === 'pi').map(p => p.effort), ['high', 'xhigh']);
   assert.ok(astraProfiles.every((p) => p.fast === true && p.provider === 'pi'));
 
   // Neon reaches supported max effort xhigh on both antigravity and pi-google
-  const agyNeon = options.profiles.filter((p) => p.provider === 'antigravity' && p.model === 'gemini-4-neon');
+  const agyNeon = options.switchProfiles.filter((p) => p.provider === 'antigravity' && p.model === 'gemini-4-neon');
   assert.deepEqual(agyNeon.map((p) => p.effort), ['high', 'xhigh']);
-  const piNeon = options.profiles.filter((p) => p.provider === 'pi-google' && p.model === 'gemini-4-neon');
+  const piNeon = options.switchProfiles.filter((p) => p.provider === 'pi-google' && p.model === 'gemini-4-neon');
   assert.deepEqual(piNeon.map((p) => p.effort), ['high', 'xhigh']);
 
   // Claude disabled & retired Refuseless must not appear anywhere
-  assert.equal(options.profiles.some((p) => p.provider === 'claude' || p.provider === 'pi-refuseless' || p.model.includes('opus') || p.model.includes('refuseless')), false);
+  assert.equal(options.switchProfiles.some((p) => p.provider === 'claude' || p.provider === 'pi-refuseless' || p.model.includes('opus') || p.model.includes('refuseless')), false);
 
   // Dots is retired from Hortensia (2026-12-14): HQ rows for dots-max/dots-high are never offered
-  assert.deepEqual(options.profiles.filter((p) => p.provider === 'dots').map((p) => p.id), []);
+  assert.deepEqual(options.switchProfiles.filter((p) => p.provider === 'dots').map((p) => p.id), []);
   assert.equal(options.switchProfiles.some((p) => p.provider === 'dots'), false);
   assert.equal((options.harnesses ?? []).some((h) => h.id === 'dots'), false);
   assert.notEqual(options.defaultProfile, 'dots-max');
 
   // Uncensored Colab routes stay manual + nonConfidential + uncensored and expose dedicated laa-monet-uncensored Chat rows
-  const colabProfiles = options.profiles.filter((p) => p.provider === 'pi-colab-llm');
+  const colabProfiles = options.switchProfiles.filter((p) => p.provider === 'pi-colab-llm');
   assert.ok(colabProfiles.length >= 2);
   assert.ok(colabProfiles.every((p) => p.manual === true && p.nonConfidential === true && p.uncensored === true));
   const ja = colabProfiles.find((p) => p.id === 'pi-colab-qwen4-ja-high');
@@ -219,7 +221,7 @@ test('h1: unreachable provider is never reported available, recovers cleanly, an
     ? { available: false, reasonShort: 'クールダウン中', reason: 'cooldown: quota_exhausted' }
     : { available: true });
   const degraded = sessionOptionsFrom(buildAcceptanceRegistry(), downState);
-  const piNeon = degraded.profiles.find((p) => p.id === 'pi-neon-high');
+  const piNeon = degraded.switchProfiles.find((p) => p.id === 'pi-neon-high');
   assert.equal(piNeon.available, false);
   assert.equal(piNeon.unavailableReason, 'cooldown: quota_exhausted');
   assert.match(piNeon.label, /クールダウン中のため使えません/);
@@ -228,11 +230,11 @@ test('h1: unreachable provider is never reported available, recovers cleanly, an
 
   // Recovery: once pi-google returns available, pi-neon-high recovers cleanly
   const recovered = sessionOptionsFrom(buildAcceptanceRegistry(), () => ({ available: true }));
-  const recoveredPiNeon = recovered.profiles.find((p) => p.id === 'pi-neon-high');
+  const recoveredPiNeon = recovered.switchProfiles.find((p) => p.id === 'pi-neon-high');
   assert.notEqual(recoveredPiNeon.available, false);
   assert.equal(recoveredPiNeon.unavailableReason, undefined);
   assert.doesNotMatch(recoveredPiNeon.label, /使えません/);
-  assert.equal(recovered.defaultProfile, 'pi-neon-high');
+  assert.equal(recovered.defaultProfile, 'neon-high');
 
   // HTTP endpoint fails closed (503 options_unavailable) when model table disappears
   const bridge = await startBridge({ sessions: { modelsFile } });
@@ -265,7 +267,7 @@ test('h1: quota block, refusal non-fallback, and Iris Astra Max hold', async (t)
     blockedService.createSession({
       deviceId: 'h1-test',
       owner: true,
-      body: { requestId: 'req-blocked-1', prompt: 'Design review', profile: 'pi-gpt-6.3-astra-high' },
+      body: { requestId: 'req-blocked-1', prompt: 'Design review', profile: 'neon-high' },
     }),
     (err) => err.status === 429 || err.status === 503 || /hold|quota|blocked/i.test(`${err.code} ${err.message}`),
   );
