@@ -624,10 +624,35 @@ test('compute.colab exact shape, per-account fresh nulling, preferred and llm no
   });
   assert.equal(stale.compute.colab.fresh, false);
   assert.deepEqual(stale.compute.colab.accounts, [
-    { id: 'ultra1', active: null, limit: null, balance: null, rate: null, fresh: false },
-    { id: 'ultra2', active: null, limit: null, balance: null, rate: null, fresh: false },
+    {
+      id: 'ultra1', active: null, limit: null, balance: null, rate: null, fresh: false,
+      updatedAt: iso(NOW), lastBalance: 100.5,
+    },
+    {
+      id: 'ultra2', active: null, limit: null, balance: null, rate: null, fresh: false,
+      updatedAt: iso(NOW), lastBalance: 100.5,
+    },
   ]);
+  for (const account of stale.compute.colab.accounts) {
+    assert.equal(account.fresh, false);
+    assert.equal(account.balance, null, 'stale balance must never read as live');
+    assert.equal(account.updatedAt, iso(NOW));
+    assert.equal(account.lastBalance, 100.5);
+  }
   assert.deepEqual(stale.compute.colab.llm, { state: 'unavailable', gpu: null, account: null });
+
+  // A missing account is stale too, with no last confirmation to report.
+  const dirMissing = await tempDir(t);
+  writeColabAccounts(dirMissing, { ultra1: 1 });
+  const staleMissing = await createGooglePoolsReader({
+    ...dirs(dirMissing),
+    now: () => NOW + 31 * 60_000,
+    readLiveColabAccount: async () => null,
+  })({ colabSnapshot: {} });
+  assert.deepEqual(staleMissing.compute.colab.accounts[1], {
+    id: 'ultra2', active: null, limit: null, balance: null, rate: null, fresh: false,
+    updatedAt: null, lastBalance: null,
+  });
 });
 
 test('compute.web recomputes submits24h from receipts, per-account queue counts, limited flag and model allowlist', async (t) => {

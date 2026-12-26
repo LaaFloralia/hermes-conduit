@@ -926,9 +926,14 @@ struct LAAWorkLiveCompute: Equatable, Sendable {
         let vmCount: Int?
         let rate: Double?
         let balance: Double?
+        /// Most recent `updatedAt` reported by a stale account.
+        let lastCheckedAt: String?
+        /// Summed `lastBalance` reported by stale accounts; never treated as live.
+        let lastKnownBalance: Double?
 
         init(_ colab: LAAReviewerSnapshot.Compute.Colab?) {
-            accounts = LAAWorkComputePresentation.colabAccounts(colab).map { account in
+            let source = LAAWorkComputePresentation.colabAccounts(colab)
+            accounts = source.map { account in
                 let fresh = account.fresh ?? (colab?.fresh != false)
                 return Account(
                     id: LAAWorkComputePresentation.normalizeAccount(account.id) ?? account.id,
@@ -944,6 +949,22 @@ struct LAAWorkLiveCompute: Equatable, Sendable {
             vmCount = total > 0 || (!accounts.isEmpty && read.count == accounts.count) ? total : nil
             rate = Self.sum(accounts.map(\.rate))
             balance = Self.sum(accounts.map(\.balance))
+            let stale = source.filter { !($0.fresh ?? (colab?.fresh != false)) }
+            lastCheckedAt = Self.latestTimestamp(stale.compactMap(\.updatedAt))
+            lastKnownBalance = Self.sum(stale.map(\.lastBalance))
+        }
+
+        /// `最終確認 HH:MM · 当時の残高 4,009 CU` while unread; nil when live.
+        var unreadDetail: String? {
+            guard vmCount == nil else { return nil }
+            var parts: [String] = []
+            if let clock = LAAWorkComputePresentation.clockLabel(lastCheckedAt) {
+                parts.append("最終確認 \(clock)")
+            }
+            if let lastKnownBalance {
+                parts.append("当時の残高 \(LAAWorkLiveCompute.units(lastKnownBalance))")
+            }
+            return parts.isEmpty ? nil : parts.joined(separator: " · ")
         }
 
         var headline: Headline {
@@ -966,6 +987,15 @@ struct LAAWorkLiveCompute: Equatable, Sendable {
         private static func sum(_ values: [Double?]) -> Double? {
             let known = values.compactMap { $0 }
             return known.isEmpty ? nil : known.reduce(0, +)
+        }
+
+        /// Picks the newest ISO timestamp by parsed seconds, avoiding `Date <=`/`>=`.
+        private static func latestTimestamp(_ values: [String]) -> String? {
+            let parsed = values.compactMap { raw -> (raw: String, seconds: TimeInterval)? in
+                guard let date = LAAWorkFreshness.date(raw) else { return nil }
+                return (raw, date.timeIntervalSince1970)
+            }
+            return parsed.max { $0.seconds < $1.seconds }?.raw
         }
     }
 
@@ -1064,6 +1094,11 @@ struct LAAWorkLiveComputeBlock: View {
 
     @ViewBuilder private func colabPanel(_ colab: LAAWorkLiveCompute.Colab) -> some View {
         headline(colab.headline, identifier: "work.sessions.compute.live.colab")
+        if let detail = colab.unreadDetail {
+            Text(verbatim: detail)
+                .laaTextStyle(.note).monospacedDigit().foregroundStyle(LAAColor.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
         if colab.vmCount != nil {
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s24) {
                 figure("消費", colab.rate.map(LAAWorkLiveCompute.hourly))
