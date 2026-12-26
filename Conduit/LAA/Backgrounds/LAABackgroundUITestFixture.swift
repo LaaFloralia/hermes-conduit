@@ -1019,7 +1019,9 @@ enum LAABackgroundFixturePhoto {
 
     /// Keep the same landmarks visible through glass at both exposures.
     static func matrixPhoto(bright: Bool) -> Data? {
-        bright ? busyPhoto(high: 1, low: 0.65) : busyPhoto(high: 0.35, low: 0)
+        // The saved JPEG, not this source, is sampled. Leave headroom for
+        // ringing at tile edges without relaxing the dark-pixel assertion.
+        bright ? busyPhoto(high: 1, low: 0.65) : busyPhoto(high: 0.20, low: 0)
     }
 
     /// A 16 pt checkerboard of near-white and near-black tiles with a few
