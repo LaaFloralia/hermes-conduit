@@ -62,6 +62,24 @@ private struct ReconnectReadout: View {
 /// saved background rather than echoing the launch arguments or shot name.
 private struct PhotoMatrixReadout: View {
     let setting: LAABackground
+
+    /// Reuse the busy-photo landmarks. Composite a uniform veil before
+    /// import so JPEG ringing cannot push the dark exposure over its bound.
+    static func photo(bright: Bool) -> Data? {
+        guard let bytes = LAABackgroundFixturePhoto.data(busy: true),
+              let source = UIImage(data: bytes) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        format.scale = 1
+        let size = CGSize(width: 640, height: 900)
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            let bounds = CGRect(origin: .zero, size: size)
+            (bright ? UIColor.white : UIColor.black).setFill()
+            context.fill(bounds)
+            source.draw(in: bounds, blendMode: .normal, alpha: bright ? 0.35 : 0.20)
+        }
+    }
+
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.laaForceReduceTransparency) private var forced
@@ -781,20 +799,19 @@ struct LAABackgroundUITestFixtureScreen: View {
             if let raw = argument("-LAA_CAPTURE_KIND") {
                 guard let kind = LAABackground.Kind(rawValue: raw), let key = LAAConversationScope.current(fake.state) else { return }
                 do {
-                    if kind == .photo {
+                    if kind == .photo, args.contains("-LAA_TRACK_B_MATRIX") {
+                        guard let data = PhotoMatrixReadout.photo(bright: argument("-LAA_CAPTURE_PHOTO") == "bright") else { return }
+                        try LAABackgroundStore.shared.savePhoto(data, for: key, dim: 0, blur: 0)
+                    } else if kind == .photo {
                         // "-LAA_CAPTURE_PHOTO bright|dark|busy"; the older
                         // "-LAA_CAPTURE_WHITE" still means bright.
                         let photo = argument("-LAA_CAPTURE_PHOTO")
                             ?? (args.contains("-LAA_CAPTURE_WHITE") ? "bright" : "dark")
                         let bright = photo == "bright"
                         let busy = photo == "busy"
-                        let matrix = args.contains("-LAA_TRACK_B_MATRIX")
-                        let photoData = matrix ? LAABackgroundFixturePhoto.matrixPhoto(bright: bright)
-                                               : LAABackgroundFixturePhoto.data(white: bright, busy: busy)
-                        guard let data = photoData else { return }
-                        let unfiltered = matrix || bright || busy
+                        guard let data = LAABackgroundFixturePhoto.data(white: bright, busy: busy) else { return }
                         try LAABackgroundStore.shared.savePhoto(data, for: key,
-                            dim: unfiltered ? 0 : 0.2, blur: unfiltered ? 0 : 8)
+                            dim: bright || busy ? 0 : 0.2, blur: bright || busy ? 0 : 8)
                     } else {
                         try LAABackgroundStore.shared.save(LAABackground(kind: kind), for: key)
                     }
@@ -1017,21 +1034,14 @@ enum LAABackgroundFixturePhoto {
         return image.pngData()
     }
 
-    /// Keep the same landmarks visible through glass at both exposures.
-    static func matrixPhoto(bright: Bool) -> Data? {
-        // The saved JPEG, not this source, is sampled. Leave headroom for
-        // ringing at tile edges without relaxing the dark-pixel assertion.
-        bright ? busyPhoto(high: 1, low: 0.65) : busyPhoto(high: 0.20, low: 0)
-    }
-
     /// A 16 pt checkerboard of near-white and near-black tiles with a few
     /// roof ridges and chimneys, so the 14 pt cell the ground is read from
     /// averages mid-grey while the pixels under a glyph stay both dark and
     /// bright.
-    private static func busyPhoto(high: CGFloat = 0.97, low: CGFloat = 0.04) -> Data? {
+    private static func busyPhoto() -> Data? {
         let size = CGSize(width: 640, height: 900)
-        let light = UIColor(white: high, alpha: 1)
-        let dark = UIColor(white: low, alpha: 1)
+        let light = UIColor(white: 0.97, alpha: 1)
+        let dark = UIColor(white: 0.04, alpha: 1)
         return UIGraphicsImageRenderer(size: size).image { context in
             let cg = context.cgContext
             let tile: CGFloat = 16
