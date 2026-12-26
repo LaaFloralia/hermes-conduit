@@ -784,6 +784,7 @@ struct ModelPickerView: View {
 
     private var runSettingsSection: some View {
         ModelPickerSection(title: AppLocalization.string("Run settings"), symbol: "slider.horizontal.3", tint: .conduitAccent) {
+            #if !LAA_BUILD
             if ultrafastOffered == true || speed == .ultrafast {
                 // Hermes offers Ultrafast for this model and account, so
                 // the three speeds Desktop's picker has.
@@ -808,6 +809,7 @@ struct ModelPickerView: View {
                 .tint(.conduitAccent)
                 .disabled(speedLocked)
             }
+            #endif
             if globalYoloFloor {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("YOLO mode", isOn: .constant(true))
