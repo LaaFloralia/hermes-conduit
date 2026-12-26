@@ -753,13 +753,14 @@ struct LAABackgroundUITestFixtureScreen: View {
                 guard let kind = LAABackground.Kind(rawValue: raw), let key = LAAConversationScope.current(fake.state) else { return }
                 do {
                     if kind == .photo {
-                        // "-LAA_CAPTURE_PHOTO bright|dark|busy"; the older
-                        // "-LAA_CAPTURE_WHITE" still means bright.
+                        // "-LAA_CAPTURE_PHOTO bright|dark|busy|busy-portrait";
+                        // the older "-LAA_CAPTURE_WHITE" still means bright.
                         let photo = argument("-LAA_CAPTURE_PHOTO")
                             ?? (args.contains("-LAA_CAPTURE_WHITE") ? "bright" : "dark")
                         let bright = photo == "bright"
-                        let busy = photo == "busy"
-                        guard let data = LAABackgroundFixturePhoto.data(white: bright, busy: busy) else { return }
+                        let portrait = photo == "busy-portrait"
+                        let busy = photo == "busy" || portrait
+                        guard let data = LAABackgroundFixturePhoto.data(white: bright, busy: busy, portrait: portrait) else { return }
                         try LAABackgroundStore.shared.savePhoto(data, for: key,
                             dim: bright || busy ? 0 : 0.2, blur: bright || busy ? 0 : 8)
                     } else {
@@ -959,9 +960,11 @@ struct LAAIncreaseContrastWindowOverride: UIViewRepresentable {
 enum LAABackgroundFixturePhoto {
     /// `white` is the near-white photo, `busy` the fine high-contrast one
     /// (light and dark specks under every name, time and capsule, like the
-    /// owner's Rome rooftops); neither is the dark photo.
-    static func data(white: Bool = false, busy: Bool = false) -> Data? {
-        if busy { return busyPhoto() }
+    /// owner's Rome rooftops); neither is the dark photo. `portrait` selects
+    /// the 640x1280 busy variant that fills a 390 pt screen without fitted
+    /// margins; it only applies with `busy`.
+    static func data(white: Bool = false, busy: Bool = false, portrait: Bool = false) -> Data? {
+        if busy { return busyPhoto(portrait: portrait) }
         if white {
             return UIGraphicsImageRenderer(size: CGSize(width: 100, height: 200)).image { context in
                 UIColor.white.setFill(); context.fill(CGRect(x: 0, y: 0, width: 100, height: 200))
@@ -979,30 +982,27 @@ enum LAABackgroundFixturePhoto {
         return image.pngData()
     }
 
-    /// A 16 pt checkerboard of near-white and near-black tiles with a few
-    /// roof ridges and chimneys, so the 14 pt cell the ground is read from
-    /// averages mid-grey while the pixels under a glyph stay both dark and
-    /// bright.
-    private static func busyPhoto() -> Data? {
-        let size = CGSize(width: 640, height: 900)
+    /// Keep the dense checker as a worst-case contrast test. For a full-bleed
+    /// portrait, use narrow eave shadows at the same pitch instead of covering
+    /// half the sky in solid black. Both keep the full-size ridges and chimneys
+    /// so the photo importer still samples both luminance extremes.
+    private static func busyPhoto(portrait: Bool) -> Data? {
+        let size = CGSize(width: 640, height: portrait ? 1280 : 900)
         let light = UIColor(white: 0.97, alpha: 1)
         let dark = UIColor(white: 0.04, alpha: 1)
         return UIGraphicsImageRenderer(size: size).image { context in
             let cg = context.cgContext
-            let tile: CGFloat = 16
-            var row = 0
-            var y: CGFloat = 0
-            while y < size.height {
-                var col = 0
-                var x: CGFloat = 0
-                while x < size.width {
-                    ((row + col).isMultiple(of: 2) ? light : dark).setFill()
-                    cg.fill(CGRect(x: x, y: y, width: tile, height: tile))
-                    x += tile; col += 1
-                }
-                y += tile; row += 1
-            }
+            light.setFill()
+            cg.fill(CGRect(origin: .zero, size: size))
             dark.setFill()
+            let tile: CGFloat = 16
+            let shadowHeight = portrait ? tile / 4 : tile
+            for (row, y) in stride(from: CGFloat.zero, to: size.height, by: tile).enumerated() {
+                let first = row.isMultiple(of: 2) ? tile : 0
+                for x in stride(from: first, to: size.width, by: 2 * tile) {
+                    cg.fill(CGRect(x: x, y: y, width: tile, height: shadowHeight))
+                }
+            }
             for rect in [CGRect(x: 40, y: 120, width: 96, height: 40), CGRect(x: 300, y: 260, width: 120, height: 44),
                          CGRect(x: 120, y: 520, width: 80, height: 40), CGRect(x: 420, y: 700, width: 150, height: 44)] {
                 cg.fill(rect)
