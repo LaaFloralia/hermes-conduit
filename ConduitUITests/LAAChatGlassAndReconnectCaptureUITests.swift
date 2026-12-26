@@ -112,6 +112,49 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
 
     // MARK: - 1. Set 1 busy photo + glass & Ada 5-button bar (including Read Aloud)
 
+    /// Both exposures, same geometry and landmarks. Do not infer the active
+    /// view from the launch arguments, or count a stale screenshot as a pass.
+    func testTrackBPhotoAppearanceMatrix() {
+        let size = CGSize(width: 440, height: 956)
+        var build: String?
+        var captures = Set<String>()
+        for dark in [false, true] {
+            for exposure in ["bright", "dark"] {
+                for style in ["standard", "glass"] {
+                    for reduced in [false, true] {
+                        let mode = reduced ? "reduce-transparency" : "normal"
+                        let theme = dark ? "dark" : "light"
+                        let expected = "440-\(theme)-photo-\(exposure)-\(style)-\(mode)"
+                        var extra = ["-LAA_TRACK_B_MATRIX", "-LAA_CHAT_CAPTURE_WIDTH", "440",
+                                     "-LAA_FIXTURE_PROFILE", "laa-cto"]
+                        if reduced { extra.append("-LAA_CAPTURE_REDUCE_TRANSPARENCY") }
+                        let app = launchChatFixture(fixture: "owner-fix", photo: exposure, bubble: style,
+                                                    dark: dark, screen: size, extra: extra)
+                        defer { app.terminate() }
+                        let identity = String(binary.components(separatedBy: ";launch=")[0])
+                        if let build { XCTAssertEqual(identity, build) } else { build = identity }
+                        let elements = app.descendants(matching: .any)
+                        let marker = elements["fixture.trackB.surface"].firstMatch
+                        XCTAssertTrue(marker.waitForExistence(timeout: 10), expected)
+                        XCTAssertEqual(marker.label, expected)
+                        for id in ["chat.sender.owner", "chat.sender.agent"] {
+                            let header = elements[id].firstMatch
+                            XCTAssertTrue(header.waitForExistence(timeout: 10), id)
+                            XCTAssertTrue(app.frame.intersects(header.frame), id)
+                        }
+                        let time = Date().timeIntervalSince1970
+                        let png = app.screenshot().pngRepresentation
+                        XCTAssertEqual(pngPixelSize(png)?.width, 1320)
+                        XCTAssertEqual(pngPixelSize(png)?.height, 2868)
+                        XCTAssertTrue(captures.insert(expected).inserted)
+                        keepPNG(png, name: "trackB-" + expected, at: time)
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(captures.count, 16)
+    }
+
     func testCaptureSet1BusyPhotoGlassAndAdaFiveButtonBarLightAndDark() {
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"

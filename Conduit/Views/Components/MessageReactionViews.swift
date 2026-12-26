@@ -17,9 +17,7 @@ struct MessageReactionChips: View {
     /// Tapping a chip toggles the owner's own stamp of that emoji (several
     /// stamps per reply, `LAAStampSet`); it takes precedence over `onTap`.
     var onToggle: ((String) -> Void)? = nil
-    @Environment(\.laaBubble) private var bubble
-    @Environment(\.laaInsideChatPlate) private var insidePlate
-    private var glass: Bool { bubble == .glass && !insidePlate }
+    @Environment(\.laaNeedsReadingPlate) private var glass
 #endif
 
     struct ChipGroup: Equatable {
@@ -83,7 +81,7 @@ struct MessageReactionChips: View {
                     .font(.subheadline)
                 if group.count > 1 {
                     Text(verbatim: "\(group.count)")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(LAAColor.text)
                 }
             }
@@ -122,7 +120,7 @@ struct MessageReactionChips: View {
                 .font(.subheadline)
             if group.count > 1 {
                 Text(verbatim: "\(group.count)")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
         }

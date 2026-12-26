@@ -615,7 +615,6 @@ struct LAAConversationHeaderPill<Title: View>: View {
     @Environment(\.laaTabActive) private var tabActive
     @Environment(\.laaVisibleActive) private var visibleActive
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.laaBubble) private var bubble
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     private var still: Bool { reduceMotion || forceStill || lowPower || obscured || !tabActive || !visibleActive }
@@ -626,8 +625,9 @@ struct LAAConversationHeaderPill<Title: View>: View {
         let pillContent = LAAHeaderActivityLayout(typeSize: typeSize, progress: expanded ? 1 : 0) {
             Button(action: action) {
                 title
-                    // The pill is the one glass here: the role takes no chip.
-                    .environment(\.laaInsideChatPlate, bubble == .glass)
+                    // The floating title already provides its own ground in
+                    // both modes. Never draw a second chip around its role.
+                    .environment(\.laaInsideChatPlate, true)
                     .foregroundStyle(LAAColor.text)
                     .padding(.horizontal, LAASpace.s16)
                     .padding(.vertical, 5)

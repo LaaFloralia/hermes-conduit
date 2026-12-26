@@ -18,6 +18,7 @@ struct LAAChatDigestCard: View {
     static var embeddedSpacing: CGFloat { LAASpace.s12 * LAAType.platformScale }
 
     @Environment(\.chatRowDisclosure) private var disclosure
+    @Environment(\.laaBubble) private var bubble
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
     @State private var localItemsExpanded: (id: String, value: Bool)?
@@ -101,7 +102,11 @@ struct LAAChatDigestCard: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: LAARadius.card * scale, style: .continuous)
+        // A long reply in glass is still an employee turn. Trace the same
+        // corners as short prose; reports and alerts keep their card shape.
+        let radius = model.kind == .reply && bubble == .glass
+            ? LAATranscriptMetrics.ownerBubbleRadius : LAARadius.card * scale
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let showsExpandedReplyOnly = model.kind == .reply && detailsExpanded
         VStack(alignment: .leading, spacing: 0) {
             if Self.canToggleDetailsInHeader(model) {
@@ -184,7 +189,7 @@ struct LAAChatDigestCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .laaChatReadingSurface(model.kind.readingTone, radius: LAARadius.card * scale, fallback: LAAColor.surface)
+        .laaChatReadingSurface(model.kind.readingTone, radius: radius, fallback: LAAColor.surface)
         .overlay {
             shape.strokeBorder(LAAColor.separator, lineWidth: LAAStroke.rule * scale)
                 .accessibilityHidden(true)
