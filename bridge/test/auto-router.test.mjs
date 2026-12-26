@@ -7,7 +7,7 @@ import { TIERS, planRoute as resolvePlan, gradeSession, raiseGrade, admitRoute, 
 // The Google-only matrix must still work when Astra is not contracted.
 // The mixed subscription matrix is exercised by astra-dots.test.mjs.
 const googleOnly = { availability: { claudeMax: { enabled: false } }, pools: {} };
-const AFTER_WINDOW = Date.parse('2026-12-26T22:03:18Z');
+const AFTER_WINDOW = Date.parse('2026-12-26T22:05:00Z');
 const planRoute = (grade, options = {}) => resolvePlan(grade, { registry: googleOnly, ...options });
 import { checkQuotaGate, quotaBlockedError } from '../src/sessions/quota-gate.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';

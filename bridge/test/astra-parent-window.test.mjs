@@ -14,13 +14,13 @@ import { createRunners } from '../src/flow/runners.mjs';
 
 const BEFORE_WINDOW = Date.parse('2026-12-26T08:48:59Z');
 const IN_WINDOW = Date.parse('2026-12-26T09:00:00Z');
-const AT_END = Date.parse('2026-12-26T22:03:18Z');
+const AT_END = Date.parse('2026-12-26T22:05:00Z');
 const ASTRA_HIGH = 'pi-gpt-6.3-astra-high';
 const ASTRA_XHIGH = 'pi-gpt-6.3-astra-xhigh';
 const WINDOW = {
   enabled: true,
   startsAt: '2026-12-26T08:49:00Z',
-  untilExclusive: '2026-12-26T22:03:18Z',
+  untilExclusive: '2026-12-26T22:05:00Z',
   parentDefault: ASTRA_HIGH,
   parentTrading: ASTRA_XHIGH,
   parentDesign: ASTRA_XHIGH,
@@ -141,6 +141,7 @@ test('planRoute routes automatic Work parents to Astra High/XHigh inside the win
   for (const grade of [
     gradeSession({ prompt: 'トレード分析' }),
     gradeSession({ prompt: 'デザイン' }),
+    ...['L', 'Hard', 'Critical'].map(tier => ({ domain: 'implementation', tier })),
     { domain: 'design', tier: 'M', studio: true },
     { domain: 'design', tier: 'M', threeD: true },
   ]) {
@@ -261,6 +262,10 @@ test('session service keeps Astra parents, blocks automatic Claude with claude_p
 
 test('flow activeFlowParents, routePackageProfile, config, prompts and runners honor the window and expiry', async () => {
   assert.deepEqual(activeFlowParents({ registry, now: IN_WINDOW }), [ASTRA_HIGH, ASTRA_XHIGH]);
+  for (const size of ['S', 'M', 'L', 'XL', 'Apex']) {
+    const routed = routePackageProfile({ title: 'backend', profile: 'carbon-high' }, { size, registry, now: AT_END - 1 });
+    assert.equal(routed.profile, ['S', 'M'].includes(size) ? ASTRA_HIGH : ASTRA_XHIGH);
+  }
   assert.deepEqual(activeFlowParents({ registry, now: AT_END }), ['neon-high', 'neon-xhigh']);
 
   const activeParents = activeFlowParents({ registry, now: IN_WINDOW });

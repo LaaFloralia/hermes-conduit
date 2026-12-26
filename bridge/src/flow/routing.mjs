@@ -38,7 +38,8 @@ export function routePackageProfile(pkg, { request = {}, size = null, allowedPro
   const astraXhigh = 'pi-gpt-6.3-astra-xhigh';
   if (window) {
     // Saved proposals and stale allowedProfiles cannot override the live window.
-    const profile = (trading || design) ? astraXhigh : astraHigh;
+    const large = ['L', 'LARGE', 'XL', 'APEX'].includes(String(size ?? request.size).trim().toUpperCase());
+    const profile = (trading || design || large) ? astraXhigh : astraHigh;
     const rule = profile === from ? null : 'astra_parent_window';
     return { profile, rule, from };
   }
