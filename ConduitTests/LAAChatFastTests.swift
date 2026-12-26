@@ -2,15 +2,10 @@
 import XCTest
 @testable import Conduit
 
-/// The chat composer's Fast capsule: it shows the speed Hermes reported for
-/// the chat on screen and offers what the model has.
+/// Chat no longer offers a Fast control, but the speed Hermes reports for a
+/// chat is still decoded and kept per chat, and Work's session Fast pill
+/// remains the supported Fast control.
 final class LAAChatFastTests: XCTestCase {
-    private func display(_ speed: ModelSpeed?, fast: Bool? = true, ultrafast: Bool = false, session: String? = "s",
-                         connected: Bool = true, writable: Bool = true, writing: Bool = false) -> LAAChatFastControl.Display? {
-        LAAChatFastControl.display(speed: speed, capability: fast.map { .init(fast: $0, ultrafast: ultrafast) },
-                                   sessionID: session, connected: connected, writable: writable, writing: writing)
-    }
-
     func testSpeedIsKeptAgainstTheChatItWasReportedFor() {
         var runtime = LAAChatRuntime()
         XCTAssertNil(runtime.shown(for: ["monet"]).speed)
@@ -29,63 +24,16 @@ final class LAAChatFastTests: XCTestCase {
         XCTAssertEqual(runtime.shown(for: ["monet"]), .init(model: nil, provider: nil, effort: nil, speed: .normal))
     }
 
-    func testHiddenUntilReportedAndWhenTheModelHasNoFast() {
-        XCTAssertNil(display(nil))
-        XCTAssertNil(display(.normal, fast: false))
-        // A gateway that says nothing about the model still shows the value.
-        XCTAssertNotNil(display(.normal, fast: nil))
-        // A reported Fast is shown even when the row claims none.
-        XCTAssertEqual(display(.fast, fast: false)?.speed, .fast)
-    }
-
-    func testTogglesWithoutUltrafastAndListsThreeWithIt() {
-        let plain = display(.normal)
-        XCTAssertEqual(plain?.choices, [.normal, .fast])
-        XCTAssertEqual(plain?.toggles, true)
-        XCTAssertEqual(plain?.on, false)
-        XCTAssertEqual(LAAChatFastControl.toggled(.normal), .fast)
-        XCTAssertEqual(LAAChatFastControl.toggled(.fast), .normal)
-        XCTAssertEqual(LAAChatFastControl.toggled(.ultrafast), .normal)
-
-        let offered = display(.fast, ultrafast: true)
-        XCTAssertEqual(offered?.choices, [.normal, .fast, .ultrafast])
-        XCTAssertEqual(offered?.toggles, false)
-        // Ultrafast already on lists the three even if the row no longer offers it.
-        XCTAssertEqual(display(.ultrafast)?.choices, [.normal, .fast, .ultrafast])
-    }
-
-    func testLocksSayWhyAndOpenAMenu() {
-        XCTAssertEqual(display(.normal, session: nil)?.lock, "会話を始めると変更できます。")
-        XCTAssertEqual(display(.normal, connected: false)?.lock, "Hermesに接続していません。")
-        XCTAssertEqual(display(.normal, writable: false)?.lock, "この会話ではFastを変更できません。")
-        XCTAssertEqual(display(.normal, writing: true)?.lock, "変更中です。")
-        XCTAssertEqual(display(.normal, writing: true)?.toggles, false)
-        XCTAssertNil(display(.normal)?.lock)
-    }
-
-    func testWordsAndNames() {
-        XCTAssertEqual(ModelSpeed.allCases.map(LAAChatFastControl.name), ["Standard", "Fast", "Ultrafast"])
-        XCTAssertEqual(ModelSpeed.allCases.map(LAAChatFastControl.word), ["Fast", "Fast", "Ultrafast"])
-    }
-
-    func testCapabilityIsReadForTheRunningModelOfItsProvider() throws {
-        let row = try XCTUnwrap(ProviderInfo(from: AnyCodable(jsonObject: [
-            "slug": "openai-codex", "models": ["gpt-6-astra", "gpt-6.1-terra"],
-            "capabilities": ["gpt-6-astra": ["fast": true, "ultrafast": true], "gpt-6.1-terra": ["fast": true]],
-        ])))
-        let other = ProviderInfo(name: "claude", models: [ModelInfo(id: "claude-opus-5-5", label: nil, reasoningCapable: true)],
-                                 displayName: "Claude")
-        XCTAssertEqual(LAAChatFastControl.capability([other, row], model: "gpt-6-astra", provider: "openai-codex")?.fast, true)
-        XCTAssertEqual(LAAChatFastControl.capability([other, row], model: "GPT-6-Astra", provider: "openai-codex")?.fast, true)
-        XCTAssertNil(LAAChatFastControl.capability([other, row], model: "claude-opus-5-5", provider: "claude"))
-        XCTAssertNil(LAAChatFastControl.capability([other, row], model: "gpt-6-astra", provider: "laa-dsh"))
-        XCTAssertNil(LAAChatFastControl.capability([other, row], model: nil, provider: "openai-codex"))
-    }
-
     func testNoChatProfileUsesFixedMuseRuntime() {
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-soap"))
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet"))
         XCTAssertNil(LAAChatFixedRuntime.of(profile: "laa-monet-dots"))
+    }
+
+    @MainActor func testModelSettingsDoNotExposeASecondFastControl() {
+        let keys = SettingsView.modelFields.map(\.key)
+        XCTAssertFalse(keys.contains("agent.service_tier"))
+        XCTAssertTrue(keys.contains("model_context_length"))
     }
 }
 #endif

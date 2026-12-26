@@ -333,6 +333,15 @@ final class LAASettingsSixItemsTests: XCTestCase {
         XCTAssertFalse(base.confirms(profileDiff))
     }
 
+    func testStaffModelApplyingWithoutFastPreservesExistingFast() throws {
+        let base = try staffSetting(profile: "laa-monet", revision: "1", model: "gpt-6.3-astra",
+                                    provider: "laa-pi", effort: "high", fast: true)
+        let next = try XCTUnwrap(base.applying(model: "gpt-6.3-astra", provider: "laa-agy", effort: "xhigh"))
+        XCTAssertTrue(next.fast, "applying a model/effort without a Fast control must not clear the stored Fast value")
+        XCTAssertEqual(next.provider, "laa-agy")
+        XCTAssertEqual(next.effort, "xhigh")
+    }
+
     func testStaffModelComparisonRestoreRequiresCompleteMatchingDefaults() throws {
         let order = staffProfileOrder
         let active = try completeStaffRows(scope: "chat")

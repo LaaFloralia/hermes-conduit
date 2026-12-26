@@ -247,6 +247,49 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         attachText("screen-\(tag)", "appFrame=\(frame);pixels=\(size?.width ?? -1)x\(size?.height ?? -1)")
     }
 
+    /// The same long transcript renders behind employee and All Staff chrome.
+    /// Use screen coordinates to exercise the real hit target, not an AX action.
+    func testScrollingChatTopEdge390() {
+        for staff in [false, true] {
+            for dark in [false, true] {
+                for photo in [false, true] {
+                    let scope = staff ? "all-staff" : "employee"
+                    let tag = "edge-\(scope)-\(dark ? "dark" : "light")-\(photo ? "photo" : "paper")"
+                    let extra = staff ? ["-LAA_FIXTURE_ALL_STAFF_CHROME", "-LAA_FIXTURE_CALLABLE"]
+                                      : ["-LAA_FIXTURE_PROFILE", "laa-cto"]
+                    let app = launchChatFixture(fixture: "long", kind: photo ? "photo" : "paper",
+                                                photo: photo ? "busy" : nil, dark: dark, extra: extra)
+                    defer { app.terminate() }
+                    let header = app.buttons[staff ? "laa.group.header" : "laa.employee.header"].firstMatch
+                    XCTAssertTrue(header.waitForExistence(timeout: 10), tag)
+                    XCTAssertTrue(app.textViews["composer.field"].waitForExistence(timeout: 10), tag)
+                    let elements = app.descendants(matching: .any)
+                    XCTAssertFalse(elements["composer.runtime.fast"].exists, tag)
+                    XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'Fast'")).firstMatch.exists, tag)
+                    let transcript = elements["chat.transcript"].firstMatch
+                    let last = transcript.descendants(matching: .any)
+                        .matching(NSPredicate(format: "label CONTAINS %@", "長い会話の24件目")).firstMatch
+                    XCTAssertTrue(last.waitForExistence(timeout: 10), tag)
+                    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+                    for _ in 0..<3 {
+                        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 277)),
+                                    withVelocity: .slow, thenHoldForDuration: 0.3)
+                    }
+                    XCTAssertFalse(last.exists && app.frame.intersects(last.frame), tag)
+                    XCTAssertTrue(app.buttons.matching(identifier: "chat.message.copy").allElementsBoundByIndex
+                        .contains { $0.isHittable }, tag)
+                    XCTAssertTrue(header.isHittable, tag)
+                    capture(app, tag)
+                    let point = header.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                    attachText(tag + "-header", "header=\(header.frame);tap=\(point.screenPoint)")
+                    point.tap()
+                    let close = app.buttons[staff ? "laa.group.editor.close" : "laa.staff.intro.close"].firstMatch
+                    XCTAssertTrue(close.waitForExistence(timeout: 5), "\(tag): header must receive the tap")
+                }
+            }
+        }
+    }
+
     /// Crop the current screenshot to the control's frame for visual single-line checks.
     private func attachCrop(_ app: XCUIApplication, _ element: XCUIElement, _ name: String) {
         let frame = element.frame

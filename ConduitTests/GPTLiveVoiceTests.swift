@@ -346,6 +346,28 @@ extension HermesVoiceGatewayTimeoutTests {
         }
     }
 
+    func testGPTLiveInterruptionAndDisconnectCannotReopenReleasedTrack() async {
+        let (session, peer) = makeGPTSession(client: FakeGPTLiveClient())
+        session.start()
+        await settle()
+        peer.deliver(["type": "session.started"])
+        XCTAssertTrue(session.isReady)
+        peer.onAudioPaused?(true)
+        XCTAssertFalse(peer.microphoneEnabled)
+        peer.onConnectionInterrupted?(true)
+        peer.onAudioPaused?(false)
+        session.setMicrophoneEnabled(true)
+        XCTAssertFalse(peer.microphoneEnabled)
+        session.setMicrophoneEnabled(false)
+        peer.onConnectionInterrupted?(false)
+        XCTAssertFalse(peer.microphoneEnabled)
+        session.setMicrophoneEnabled(true)
+        XCTAssertTrue(peer.microphoneEnabled)
+        peer.onDisconnected?()
+        XCTAssertFalse(peer.microphoneEnabled)
+        XCTAssertTrue(peer.closed)
+    }
+
     func testGPTLiveKeepsTheCallThroughABriefNetworkDropButNotALongOne() async throws {
         let (session, peer) = makeGPTSession(client: FakeGPTLiveClient(), reconnectGrace: .milliseconds(80))
         #if LAA_BUILD
@@ -730,6 +752,29 @@ extension VoiceConversationControllerTests {
         XCTAssertTrue(text.contains("All green."))
         XCTAssertNil(supervisor.takePendingNotice(), "The result is announced once, on the delegation")
     }
+
+    #if LAA_BUILD
+    func testGPTLiveReplayedDelegationIDAfterReconnectNeverStartsASecondJob() async {
+        let (controller, session, jobs, backend) = makeGPTController(clock: Date.init)
+        await controller.start()
+        defer { controller.stop() }
+        session.becomeReady()
+        let event = GPTLiveProtocol.ServerEvent.delegation(id: "del_1", text: "check the server")
+        session.onEvent?(event)
+        await settle(until: { backend.submissions.count == 1 })
+        session.onTransportInterrupted?(true)
+        session.onTransportInterrupted?(false)
+        session.onEvent?(event)
+        session.onEvent?(.delegation(id: "del_1", text: "End call:"))
+        await settle()
+        XCTAssertEqual(backend.submissions.count, 1)
+        XCTAssertEqual(session.stopped, 0)
+        jobs.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: "done", reasoning: nil))
+        session.onEvent?(.delegation(id: "del_2", text: "check the server"))
+        await settle(until: { backend.submissions.count == 2 })
+        XCTAssertEqual(backend.submissions.count, 2, "New IDs with identical words are distinct")
+    }
+    #endif
 
     func testGPTLiveLookUpSearchesTheWebOnTheDelegationWithoutAHermesJob() async {
         let fake = FakeVoiceJobBackend()
@@ -1134,6 +1179,49 @@ extension VoiceConversationControllerTests {
         }
         XCTAssertEqual(controller.transcript.last?.text, "Hello there. How's it going?")
         controller.stop()
+    }
+
+    func testSubscriptionHoldClosesOnlyTheMicrophoneWhileDelegationFinishes() async {
+        var clock = Date(timeIntervalSince1970: 1000)
+        let (controller, session, jobs, backend) = makeGPTController(clock: { clock })
+        await controller.start()
+        defer { controller.stop() }
+        session.becomeReady()
+        XCTAssertEqual(controller.billing, .subscription)
+        controller.setMicrophoneMode(.waiting)
+        XCTAssertEqual(session.microphoneEnabled, false)
+        controller.setMicrophoneMode(.held)
+        XCTAssertEqual(session.microphoneEnabled, true)
+        session.onEvent?(.turnDone(role: "user", transcript: "Check the build."))
+        session.onEvent?(.delegation(id: "build", text: "Check the build."))
+        controller.setMicrophoneMode(.waiting)
+        await settle(until: { backend.submissions.count == 1 })
+        XCTAssertEqual(backend.submissions.count, 1)
+        session.onEvent?(.turnDone(role: "assistant", transcript: "Checking."))
+        clock += GPTLiveConversationController.userQuietInterval + 1
+        jobs.observe(.messageComplete(sessionId: "rt-1", messageId: nil, content: "Build passed.", reasoning: nil))
+        controller.deliverPendingJobUpdates()
+        controller.flushPendingContextIfIdle()
+        XCTAssertTrue(session.speakable.contains { $0.delegationID == "build" && $0.text.contains("Build passed.") })
+        XCTAssertEqual(session.microphoneEnabled, false)
+        controller.setMicrophoneMode(.held)
+        session.onAudioPaused?(true)
+        session.onAudioPaused?(false)
+        XCTAssertEqual(controller.microphoneMode, .waiting)
+        #if LAA_BUILD
+        controller.setMicrophoneMode(.held)
+        session.onTransportInterrupted?(true)
+        session.onTransportInterrupted?(false)
+        XCTAssertEqual(controller.microphoneMode, .waiting)
+        #endif
+        controller.setMicrophoneMuted(true)
+        controller.setMicrophoneMode(.held)
+        controller.setMicrophoneMode(.handsFree)
+        XCTAssertEqual(session.microphoneEnabled, false)
+        controller.setMicrophoneMuted(false)
+        XCTAssertEqual(session.microphoneEnabled, true)
+        XCTAssertEqual(session.started, 1)
+        XCTAssertEqual(session.stopped, 0)
     }
 
     func testGPTLiveBriefsTheModelOnStartAndMutesWithTheLocalTrack() async {

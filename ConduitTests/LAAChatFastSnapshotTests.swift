@@ -4,24 +4,18 @@ import UIKit
 import XCTest
 @testable import Conduit
 
-/// 440 × 956 pt light and dark captures of the chat composer's three
-/// capsules (owner, 2026-11-14): model · effort · Fast in every speed and
-/// the locked state.
+/// 440 × 956 pt light and dark captures of the chat composer's model and
+/// effort capsules after the Chat Fast control was removed.
 /// Attachments are exported from the result bundle.
 @MainActor
 final class LAAChatFastSnapshotTests: XCTestCase {
     func testComposerCapsulesLightAndDark() throws {
         for style in [UIUserInterfaceStyle.light, .dark] {
-            try capture(gallery, style: style, name: "chat-fast-\(style == .dark ? "dark" : "light")")
+            try capture(gallery, style: style, name: "chat-composer-\(style == .dark ? "dark" : "light")")
         }
     }
 
-    private func fast(_ speed: ModelSpeed, ultrafast: Bool = false, writing: Bool = false) -> LAAChatFastControl.Display {
-        LAAChatFastControl.display(speed: speed, capability: .init(fast: true, ultrafast: ultrafast), sessionID: "s",
-                                   connected: true, writable: true, writing: writing)!
-    }
-
-    private func composer(_ model: String, _ provider: String, _ effort: String, _ display: LAAChatFastControl.Display,
+    private func composer(_ model: String, _ provider: String, _ effort: String,
                           name: String? = nil, changing: Bool = false, running: Bool = false) -> some View {
         // The composer's controls row as ComposerBar lays it out: + at the
         // start, Send (Stop and Send while a reply runs) at the end, and the
@@ -29,12 +23,12 @@ final class LAAChatFastSnapshotTests: XCTestCase {
         LAAComposerControlsRow {
             LAAGlassActionButton(systemImage: "photo", label: "写真", role: .neutral) {}
             LAAWrapRow {
-                LAAModelEffortPickers(model: model, provider: provider, effort: effort, name: name, identifier: "snapshot") {
+                LAAModelEffortPickers(model: model, provider: provider, effort: effort, name: name,
+                                      changingModel: changing, identifier: "snapshot") {
                     EmptyView()
                 } effortMenu: {
                     EmptyView()
                 }
-                LAAChatFastCapsule(display: display, changing: changing, identifier: "snapshot.fast") { _ in }
             }
             HStack(spacing: LAASpacing.x2) {
                 if running { LAAGlassActionButton(systemImage: "stop.fill", label: "停止", role: .stop) {} }
@@ -53,13 +47,12 @@ final class LAAChatFastSnapshotTests: XCTestCase {
     private var gallery: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: LAASpacing.x5) {
-                row("Opus 5.5 · High · 通常", composer("claude-opus-5-5", "claude", "high", fast(.normal)))
-                row("Opus 5.5 · High · Fast・Thinking", composer("claude-opus-5-5", "claude", "high", fast(.fast), running: true))
-                row("GPT 6.2 Astra · XHigh · 通常（Ultrafastあり）", composer("gpt-6.2-astra", "openai-codex", "xhigh", fast(.normal, ultrafast: true)))
-                row("GPT 6.2 Astra · XHigh · Ultrafast", composer("gpt-6.2-astra", "openai-codex", "xhigh", fast(.ultrafast, ultrafast: true)))
-                row("Mythos 5.2 · Max · Fast", composer("claude-mythos-5-2", "claude", "max", fast(.fast)))
-                row("Mythos 5.2 · Ultra Code · Fast・Thinking", composer("claude-mythos-5-2", "claude", "ultracode", fast(.fast), running: true))
-                row("DeepSeek · High · 変更中", composer("deepseek-v4.1-flash", "laa-dsh", "high", fast(.normal, writing: true), changing: true))
+                row("Opus 5.5 · High", composer("claude-opus-5-5", "claude", "high"))
+                row("Opus 5.5 · High・返信中", composer("claude-opus-5-5", "claude", "high", running: true))
+                row("GPT 6.2 Astra · XHigh", composer("gpt-6.2-astra", "openai-codex", "xhigh"))
+                row("Mythos 5.2 · Max", composer("claude-mythos-5-2", "claude", "max"))
+                row("Mythos 5.2 · Ultra Code・返信中", composer("claude-mythos-5-2", "claude", "ultracode", running: true))
+                row("DeepSeek · High・変更中", composer("deepseek-v4.1-flash", "laa-dsh", "high", changing: true))
             }
             .padding(LAASpacing.horizontal)
         }

@@ -94,7 +94,7 @@ enum LAAStaffModelComparison {
 /// conversation, switches the active profile or sends a prompt.
 struct LAAStaffModelSettings: View {
     enum PendingField: Equatable {
-        case model, effort, fast
+        case model, effort
     }
 
     struct PendingWrite: Equatable {
@@ -232,7 +232,7 @@ struct LAAStaffModelSettings: View {
                                     }
                                 }
                             }
-                            Text(verbatim: voice ? "次の通話手番から反映します。履歴やツールを扱えるモデルのみ表示します。" : "次の返信から反映します。一括変更の対象は通常社員のみです。Fastは優先処理のリクエストです。")
+                            Text(verbatim: voice ? "次の通話手番から反映します。履歴やツールを扱えるモデルのみ表示します。" : "次の返信から反映します。一括変更の対象は通常社員のみです。")
                                 .laaTextStyle(.note)
                                 .foregroundStyle(LAAColor.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -279,9 +279,9 @@ struct LAAStaffModelSettings: View {
                 disabledItems: canonicalDisabledBulk,
                 voice: voice,
                 defaults: defaults
-            ) { provider, model, effort, fast in
+            ) { provider, model, effort in
                 let targets = regular.compactMap {
-                    $0.applying(model: model, provider: provider, effort: effort, fast: fast)
+                    $0.applying(model: model, provider: provider, effort: effort)
                 }
                 if targets.count == regular.count {
                     write(targets, field: .model)
@@ -612,8 +612,8 @@ struct LAAStaffModelSettings: View {
 
     #if DEBUG
     /// Complete 12 regular + isolated fixture for both channels and scopes.
-    /// Covers equal, model-only, effort-only, provider-only and Fast-only
-    /// differences so bulk and restore can be exercised end to end.
+    /// Covers equal, model-only, effort-only and provider-only differences
+    /// so bulk and restore can be exercised end to end.
     private static func debugFixtureRows(scope: String) -> [LAAStaffModelSetting] {
         let isDefault = scope.hasPrefix("default_")
         let isVoice = scope.hasSuffix("voice")
@@ -760,9 +760,9 @@ private struct LAAStaffModelRow: View {
 
     private var snapshotKey: String {
         let choicesKey = uniqueChoices.map { "\($0.provider):\($0.model):\($0.efforts.joined(separator: ","))" }.joined(separator: "|")
-        return [row.profile, row.revision, row.provider, row.model, row.effort, "\(row.fast)",
+        return [row.profile, row.revision, row.provider, row.model, row.effort,
                 "\(defaults)", "\(siblingUnavailable)", sibling?.revision ?? "-", sibling?.model ?? "-",
-                sibling?.effort ?? "-", "\(sibling?.fast ?? false)",
+                sibling?.effort ?? "-",
                 "\(stale)", "\(locked)", "\(voice)", "\(allowListRevision)", String(describing: pendingField), choicesKey].joined(separator: "\u{1E}")
     }
 
@@ -872,7 +872,7 @@ private struct LAAStaffModelRow: View {
                     .laaTextStyle(.rowTitle)
                     .foregroundStyle(LAAColor.text)
                     .fixedSize(horizontal: false, vertical: true)
-                if let detail = summaryDetail(sibling, counterpart: row) {
+                if let detail = summaryDetail(sibling) {
                     Text(verbatim: detail)
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.secondaryText)
@@ -910,7 +910,7 @@ private struct LAAStaffModelRow: View {
                         .laaTextStyle(.secondary)
                         .foregroundStyle(LAAColor.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let detail = summaryDetail(sibling, counterpart: row) {
+                    if let detail = summaryDetail(sibling) {
                         Text(verbatim: detail)
                             .laaTextStyle(.note)
                             .foregroundStyle(LAAColor.secondaryText)
@@ -942,16 +942,9 @@ private struct LAAStaffModelRow: View {
         return clean.hasPrefix("laa-") ? String(clean.dropFirst(4)) : clean
     }
 
-    private func summaryDetail(_ setting: LAAStaffModelSetting, counterpart: LAAStaffModelSetting) -> String? {
-        var parts: [String] = []
-        if fixedRuntime == nil, !setting.effort.isEmpty {
-            parts.append(setting.effort)
-        }
-        let supportsFast = setting.current?.supportsFast == true || counterpart.current?.supportsFast == true
-        if supportsFast || setting.fast || counterpart.fast {
-            parts.append(setting.fast ? "Fast オン" : "Fast オフ")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private func summaryDetail(_ setting: LAAStaffModelSetting) -> String? {
+        guard fixedRuntime == nil, !setting.effort.isEmpty else { return nil }
+        return setting.effort
     }
 
     private var controls: some View {
@@ -994,29 +987,6 @@ private struct LAAStaffModelRow: View {
                         .disabled(locked || level == row.effort)
                     }
                 }
-            }
-
-            if fixedRuntime == nil && row.current?.supportsFast == true {
-                Button {
-                    var next = row
-                    next.fast.toggle()
-                    change(next, .fast)
-                } label: {
-                    LAAFastCapsuleLabel(
-                        on: row.fast,
-                        changing: pendingField == .fast,
-                        pressable: !locked
-                    )
-                    .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(locked)
-                .accessibilityLabel(Text(verbatim: "\(name) Fast Mode"))
-                .accessibilityValue(Text(verbatim: pendingField == .fast ? "変更中" : (row.fast ? "オン" : "オフ")))
-                .accessibilityHint(Text(verbatim: locked ? "変更を反映中です。" : "優先処理のリクエストを切り替えます"))
-                .accessibilityAddTraits(row.fast ? .isSelected : [])
-                .accessibilityIdentifier(baseID + ".fast")
             }
         }
     }
@@ -1152,12 +1122,11 @@ private struct LAAStaffBulkModelSheet: View {
     let disabledItems: [LAAStaffModelSettings.DisabledBulkItem]
     let voice: Bool
     let defaults: Bool
-    let onApply: (String, String, String, Bool?) -> Void
+    let onApply: (String, String, String) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var selectedChoice: LAAStaffModelSetting.Choice?
     @State private var selectedEffort: String
-    @State private var selectedFast: Bool
 
     init(
         regular: [LAAStaffModelSetting],
@@ -1165,7 +1134,7 @@ private struct LAAStaffBulkModelSheet: View {
         disabledItems: [LAAStaffModelSettings.DisabledBulkItem],
         voice: Bool,
         defaults: Bool,
-        onApply: @escaping (String, String, String, Bool?) -> Void
+        onApply: @escaping (String, String, String) -> Void
     ) {
         self.regular = regular
         self.commonChoices = commonChoices
@@ -1201,14 +1170,8 @@ private struct LAAStaffBulkModelSheet: View {
             return LAAEffort.carried(nil, into: choice.efforts)
                 ?? choice.efforts.first(where: { $0.lowercased() != "max" }) ?? ""
         }()
-        let initialFast: Bool = {
-            guard let choice = initialChoice, choice.supportsFast else { return false }
-            let matching = regular.filter { $0.provider == choice.provider && $0.model == choice.model }
-            return !matching.isEmpty && matching.allSatisfy(\.fast)
-        }()
         _selectedChoice = State(initialValue: initialChoice)
         _selectedEffort = State(initialValue: initialEffort)
-        _selectedFast = State(initialValue: initialFast)
     }
 
     private var offeredEfforts: [String] {
@@ -1225,7 +1188,7 @@ private struct LAAStaffBulkModelSheet: View {
 
     private var pickerKey: String {
         let choiceKey = selectedChoice.map { "\($0.provider)|\($0.model)|\($0.efforts.joined(separator: ","))" } ?? "-"
-        return [choiceKey, selectedEffort, "\(selectedFast)", "\(commonChoices.count)", "\(disabledItems.count)"].joined(separator: "\u{1E}")
+        return [choiceKey, selectedEffort, "\(commonChoices.count)", "\(disabledItems.count)"].joined(separator: "\u{1E}")
     }
 
     var body: some View {
@@ -1269,20 +1232,6 @@ private struct LAAStaffBulkModelSheet: View {
                                     }
                                 }
                             }
-
-                            if choice.supportsFast {
-                                Button {
-                                    selectedFast.toggle()
-                                } label: {
-                                    LAAFastCapsuleLabel(on: selectedFast, changing: false, pressable: true)
-                                        .frame(minWidth: LAAButtonMetrics.chromeSurfaceHit, minHeight: LAAButtonMetrics.chromeSurfaceHit)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(Text(verbatim: "一括 Fast Mode"))
-                                .accessibilityValue(Text(verbatim: selectedFast ? "オン" : "オフ"))
-                                .accessibilityIdentifier("laa.staffModels.bulk.picker.fast")
-                            }
                         }
                     }
                 } else {
@@ -1297,7 +1246,7 @@ private struct LAAStaffBulkModelSheet: View {
                     Spacer(minLength: 0)
                     Button {
                         guard let choice = selectedChoice, !selectedEffort.isEmpty else { return }
-                        onApply(choice.provider, choice.model, selectedEffort, choice.supportsFast ? selectedFast : nil)
+                        onApply(choice.provider, choice.model, selectedEffort)
                         dismiss()
                     } label: {
                         Text(verbatim: "全社員に適用（\(regular.count)名）")
@@ -1386,7 +1335,6 @@ private struct LAAStaffBulkModelSheet: View {
             selectedChoice = next
             selectedEffort = LAAEffort.carried(selectedEffort, into: next.efforts)
                 ?? next.efforts.first(where: { $0.lowercased() != "max" }) ?? ""
-            if !next.supportsFast { selectedFast = false }
         }
     }
 }
