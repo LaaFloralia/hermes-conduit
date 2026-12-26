@@ -372,17 +372,22 @@ struct LAAUsageRoutingFlowView: View {
 
     // MARK: Header
 
-    private var headerRow: some View {
+    var headerRow: some View {
         ViewThatFits(in: .horizontal) {
+            // Reserve the gap between columns without compressing either label group.
             HStack(alignment: .firstTextBaseline, spacing: LAASpace.s12) {
-                sectionLabel
-                Spacer(minLength: LAASpace.s8)
+                sectionLabel.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: LAASpace.s72 * scale)
                 legend
             }
             VStack(alignment: .leading, spacing: LAASpace.s4) {
                 sectionLabel
-                legend
+                ViewThatFits(in: .horizontal) {
+                    legend
+                    VStack(alignment: .leading, spacing: LAASpace.s4) { legendItems }
+                }
             }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -395,15 +400,17 @@ struct LAAUsageRoutingFlowView: View {
     }
 
     private var legend: some View {
-        HStack(spacing: LAASpace.s12) {
-            ForEach([LAAFlowMark.active, .attention, .unread], id: \.self) { mark in
-                HStack(spacing: LAASpace.s4) {
-                    LAAFlowMarkView(mark: mark)
-                    Text(verbatim: LAAUsageRoutingNode.stateLabel(mark))
-                        .laaTextStyle(.note)
-                        .foregroundStyle(LAAColor.secondaryText)
-                        .lineLimit(1)
-                }
+        HStack(spacing: LAASpace.s12) { legendItems }
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var legendItems: some View {
+        ForEach([LAAFlowMark.active, .attention, .unread], id: \.self) { mark in
+            HStack(spacing: LAASpace.s4) {
+                LAAFlowMarkView(mark: mark)
+                Text(verbatim: LAAUsageRoutingNode.stateLabel(mark))
+                    .laaTextStyle(.note)
+                    .foregroundStyle(LAAColor.secondaryText)
             }
         }
     }
