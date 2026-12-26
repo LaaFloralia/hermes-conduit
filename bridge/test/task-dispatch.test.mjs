@@ -17,11 +17,12 @@ import { createRefService } from '../src/refs/service.mjs';
 const ID = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
 const CHILD = 'ses_1234567890abcdef';
-const options = { profiles: [{ id: 'opus-medium', label: 'Opus 5.5', effort: 'medium' }, { id: 'sol-medium', label: 'GPT Sol', effort: 'medium' }] };
+const neon = { id: 'neon-high', label: 'Gemini 4 Neon', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' };
+const options = { profiles: [neon, { ...neon, id: 'neon-xhigh', effort: 'xhigh' }] };
 const staff = { kind: 'staff', staff: 'monet', name: 'Monet' };
 const sha = (v) => createHash('sha256').update(v).digest('hex');
 
-function fixture(t) {
+function fixture(t, quotaGate = async () => ({ decision: 'allow' })) {
   const dir = mkdtempSync(join(tmpdir(), 'laa-task-dispatch-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let clock = Date.parse('2026-11-09T10:00:00Z'), profiles = options, failure = null;
@@ -54,17 +55,15 @@ function fixture(t) {
       if (prior) assert.deepEqual(input, prior.input);
       else agents.set(input.requestId, { input, sessionId: 'agent-root' });
       if (f.unknownOutcomes-- > 0) throw new BridgeError(409, 'creation_outcome_unknown', 'unknown', { retryable: true });
-      return { sessionId: 'agent-root', requested: { profile: input.profile, provider: 'claude', model: 'opus', effort: 'medium' } };
+      const { provider, model, effort } = profiles.profiles.find((p) => p.id === input.profile);
+      return { sessionId: 'agent-root', requested: { profile: input.profile, provider, model, effort } };
     },
     async status() { return { phase: 'awaiting_review', daemonStatus: 'idle', pending: [] }; },
   };
   const underlying = createSessionService({
     sessionStore, adapter, notify: null, now, homeCwd: '/Users/laa', findWorkspace: () => null,
-    choices: () => {
-      const list = (profiles?.profiles ?? []).map((p) => ({ provider: 'claude', model: p.id, ...p }));
-      return { profiles: list, switchProfiles: list };
-    },
-    quotaGate: async () => ({ decision: 'allow' }),
+    choices: () => ({ ...profiles, switchProfiles: profiles.profiles }),
+    quotaGate,
   });
   const sessions = { ...underlying,
     createSession(input) { bodies.push(structuredClone(input.body)); return underlying.createSession(input); },
@@ -77,7 +76,7 @@ function fixture(t) {
   const service = createTaskDispatchService({ store, tasks, sessions, sessionStore, decisionStore, refs,
     sessionOptions: () => profiles, now, cleanup() { f.cleanupCount += 1; fail('cleanup'); }, log() {} });
   return Object.assign(f, { tasks, service, sessions, agents,
-    record(assignee = staff) { refs.assign('task', ID, tasksById.get(ID).title, { linear: 'BUS-401' }); return service.accept({ task: tasksById.get(ID), deviceId: 'device-test', assignee, profile: assignee.kind === 'owner' ? null : 'opus-medium' }); },
+    record(assignee = staff) { refs.assign('task', ID, tasksById.get(ID).title, { linear: 'BUS-401' }); return service.accept({ task: tasksById.get(ID), deviceId: 'device-test', assignee, profile: assignee.kind === 'owner' ? null : 'neon-high' }); },
     complete(overrides = {}) { return service.complete({ id: ID, deviceId: 'device-test', key: 'complete-1', expected: '2026-11-09T10:00:00.000Z', ...overrides }); },
     child() { const root = store.get(ID).sessionId; sessionStore.create({ record: { id: CHILD, parentId: root, delegate: { sessionId: 'agent-child' }, name: '子｜確認', phase: 'awaiting_review', favorite: false, archivedAt: null, createdAt: stamp(), updatedAt: stamp() } }); return CHILD; },
     decision(source = {}) { return decisionStore.add({ title: '選択', summary: '必要な判断', impact: '【必ず社長：本人認証】', options: [{ label: '進む' }, { label: '保留' }], requestId: `decision-${decisionStore.all().length}`, source }).decision; },
@@ -108,8 +107,8 @@ test('malformed JSON and invalid execution records fail closed without replacing
 
 test('only listed employees and selectable profiles are accepted', () => {
   assert.deepEqual(taskAssignee({}, options), { assignee: { kind: 'owner' }, profile: null });
-  for (const [id, who] of Object.entries(TASK_STAFF)) assert.deepEqual(taskAssignee({ assignee: { kind: 'staff', staff: id }, profile: 'opus-medium' }, options).assignee, { kind: 'staff', staff: id, name: who.name });
-  for (const body of [{ assignee: null }, { assignee: { kind: 'staff', staff: 'unknown' }, profile: 'opus-medium' }, { assignee: { kind: 'staff', staff: 'monet' } },
+  for (const [id, who] of Object.entries(TASK_STAFF)) assert.deepEqual(taskAssignee({ assignee: { kind: 'staff', staff: id }, profile: 'neon-high' }, options).assignee, { kind: 'staff', staff: id, name: who.name });
+  for (const body of [{ assignee: null }, { assignee: { kind: 'staff', staff: 'unknown' }, profile: 'neon-high' }, { assignee: { kind: 'staff', staff: 'monet' } },
     { assignee: { kind: 'staff', staff: 'monet' }, profile: 'alias' }, { profile: null }, { assignee: { kind: 'owner', staff: 'monet' } }]) {
     assert.throws(() => taskAssignee(body, options), { status: 400 });
   }
@@ -121,19 +120,35 @@ test('pickup creates a HOME bypass session with the fixed request and full instr
   const r = f.store.get(ID), body = f.bodies[0], actual = f.creates[0];
   assert.equal(r.phase, 'started'); assert.equal(r.attempts, 1); assert.equal(r.sessionId, f.sessions.sessionIdFor(`task-${ID}`));
   assert.equal(body.requestId, `task-${ID}`); assert.equal(body.name, '資料を直す'); assert.equal(body.workspaceId, 'home');
-  assert.equal(actual.cwd, '/Users/laa'); assert.equal(actual.mode, 'bypass'); assert.equal(actual.profile, 'opus-medium');
+  assert.equal(actual.cwd, '/Users/laa'); assert.equal(actual.mode, 'bypass'); assert.equal(actual.profile, 'neon-high');
   assert.match(body.prompt, /\/roles\/Monet\/SOUL.md/); assert.match(body.prompt, /Morgan（CFO）/); assert.match(body.prompt, /\/roles\/CFO\/SOUL.md/);
   assert.match(body.prompt, /本文を読んで更新する/); assert.match(body.prompt, /2026-11-10/); assert.match(body.purpose, /T1（BUS-401）/);
   assert.match(body.completion, new RegExp(`tasks report ${ID}`)); assert.match(body.scope, /判断ボード/); assert.match(body.scope, /アーカイブしない/);
   assert.equal(f.sessionStore.get(r.sessionId).favorite, false);
-  assert.match([...f.comments.values()][0].body, /^\[laa-bridge\] Monetが取得（S1・Morgan・Opus 5.5 · Medium）$/);
-  assert.equal(f.service.view(ID).sessionRef, 'S1'); assert.equal(f.service.view(ID).profileLabel, 'Opus 5.5 · Medium');
+  assert.match([...f.comments.values()][0].body, /^\[laa-bridge\] Monetが取得（S1・Morgan・Gemini 4 Neon · High）$/);
+  assert.equal(f.service.view(ID).sessionRef, 'S1'); assert.equal(f.service.view(ID).profileLabel, 'Gemini 4 Neon · High');
   await f.service.pickup(ID); assert.equal(f.creates.length, 1); assert.equal(f.comments.size, 1);
 });
 
 test('owner and unrecorded tasks never launch a session, including during recovery ticks', async (t) => {
   const f = fixture(t); f.record({ kind: 'owner' }); await f.service.tick();
   assert.equal(f.creates.length, 0); assert.equal(f.service.view(OTHER), null);
+});
+
+test('automatic pickup waits for Neon quota without claiming a manual owner choice or switching parent', async (t) => {
+  const checks = [];
+  const f = fixture(t, async (request) => {
+    checks.push(request);
+    return checks.length === 1 ? { decision: 'block', reason: 'google_exhausted' } : { decision: 'allow' };
+  });
+  f.record(); await f.service.tick();
+  assert.equal(f.store.get(ID).phase, 'queued'); assert.equal(f.store.get(ID).lastError, 'quota_exhausted');
+  assert.equal(f.creates.length, 0); assert.equal(f.comments.size, 0);
+  f.advance(60_000); await f.service.tick();
+  assert.deepEqual(checks.map(({ profile, role, manual }) => [profile, role, manual]),
+    [['neon-high', 'parent', undefined], ['neon-high', 'parent', undefined]]);
+  assert.equal(f.store.get(ID).phase, 'started'); assert.equal(f.creates.length, 1);
+  assert.deepEqual(f.bodies[0], f.bodies[1]);
 });
 
 test('pickup retry uses 1m, 5m, 15m, 60m and then 60m backoff without a retry cap', async (t) => {
@@ -166,7 +181,7 @@ test('the brief is frozen at creation, so an issue edit before the pickup never 
 
 test('a staff record without a frozen brief never launches a session', async (t) => {
   const f = fixture(t);
-  f.store.record({ task: f.tasksById.get(ID), deviceId: 'device-test', assignee: staff, profile: 'opus-medium' });
+  f.store.record({ task: f.tasksById.get(ID), deviceId: 'device-test', assignee: staff, profile: 'neon-high' });
   await f.service.pickup(ID);
   assert.equal(f.creates.length, 0); assert.equal(f.store.get(ID).phase, 'failed'); assert.equal(f.store.get(ID).lastError, 'task_brief_missing');
 });
@@ -175,6 +190,12 @@ test('a removed profile or closed task is a permanent pickup failure', async (t)
   const f = fixture(t); f.record(); f.profiles({ profiles: [] }); await f.service.tick();
   assert.equal(f.store.get(ID).phase, 'failed'); assert.equal(f.store.get(ID).lastError, 'task_profile_unknown'); assert.equal(f.service.view(ID).state, 'failed');
   f.advance(86400_000); await f.service.tick(); assert.equal(f.creates.length, 0);
+});
+
+test('a queued choice that became manual-only cannot launch on recovery', async (t) => {
+  const f = fixture(t); f.record(); f.profiles({ profiles: [{ ...neon, manual: true }] });
+  await f.service.tick();
+  assert.equal(f.store.get(ID).lastError, 'task_profile_unknown'); assert.equal(f.bodies.length, 0);
 });
 
 test('the pickup comment retries after a report, without launching another session', async (t) => {
@@ -192,6 +213,19 @@ test('a saved session is linked after the execution-record write fails, even if 
   await f.service.pickup(ID); assert.equal(f.store.get(ID).sessionId, null); assert.equal(f.sessionStore.all().length, 1);
   f.profiles({ profiles: [] }); f.advance(60_000); await f.service.tick();
   assert.equal(f.store.get(ID).phase, 'started'); assert.equal(f.creates.length, 1); assert.equal(f.comments.size, 1);
+});
+
+test('a saved legacy Opus session is reconciled and reported without a new parent or quota request', async (t) => {
+  const f = fixture(t, async () => assert.fail('existing sessions do not need admission'));
+  const profile = 'opus-medium', requestId = `task-${ID}`, id = f.sessions.sessionIdFor(requestId);
+  f.profiles({ profiles: [{ id: profile, label: 'Opus 5.5', effort: 'medium' }] });
+  f.service.accept({ task: f.tasksById.get(ID), deviceId: 'device-test', assignee: staff, profile });
+  f.sessionStore.create({ record: { id, requestId, profile, name: '資料を直す', delegate: { sessionId: 'old-agent' },
+    phase: 'awaiting_review', favorite: false, archivedAt: null, createdAt: f.stamp(), updatedAt: f.stamp() } });
+  f.profiles(options); await f.service.tick();
+  assert.equal(f.store.get(ID).sessionId, id); assert.equal(f.bodies.length, 0);
+  assert.equal(f.sessionStore.get(id).profile, profile); assert.equal(f.service.view(ID).profileLabel, 'Opus 5.5 · Medium');
+  assert.equal((await f.service.report(ID, '確認済み', 'old-agent')).phase, 'reported');
 });
 
 test('state derives from queued, running, child decisions, native questions, report and stopped sessions', async (t) => {
@@ -233,7 +267,7 @@ test('complete withdraws child decisions, archives an unpinned tree, comments, s
   assert.equal(f.decisionStore.get(a.id).status, 'withdrawn'); assert.equal(f.decisionStore.get(b.id).status, 'withdrawn'); assert.equal(f.decisionStore.get(unrelated.id).status, 'open');
   assert.ok(f.sessionStore.get(root).archivedAt); assert.ok(f.sessionStore.get(CHILD).archivedAt); assert.equal(f.sessionStore.get(root).favorite, false);
   assert.equal(f.refs.refFor('session', root), null); assert.equal(f.refs.refFor('session', CHILD), null); assert.equal(f.refs.refFor('task', ID), null); assert.equal(f.refs.refFor('decision', a.id), null);
-  assert.match([...f.comments.values()].find((c) => c.body.startsWith('[laa-bridge] 完了')).body, /S1・資料を直す・Monet・Opus 5.5 · Medium.*\n修正済み/s);
+  assert.match([...f.comments.values()].find((c) => c.body.startsWith('[laa-bridge] 完了')).body, /S1・資料を直す・Monet・Gemini 4 Neon · High.*\n修正済み/s);
   assert.equal(f.tasksById.get(ID).status, 'done'); assert.equal(f.store.get(ID).phase, 'completed'); assert.equal(f.cleanupCount, 1);
   assert.ok(f.events.indexOf('withdraw') < f.events.indexOf('archive')); assert.ok(f.events.indexOf('archive') < f.events.indexOf('comment')); assert.ok(f.events.indexOf('comment') < f.events.indexOf('done')); assert.ok(f.events.indexOf('done') < f.events.indexOf('release')); assert.ok(f.events.indexOf('release') < f.events.indexOf('cleanup'));
   f.tasksById.clear(); const replay = await f.complete(); assert.equal(replay.replayed, true); assert.equal(f.cleanupCount, 1);
@@ -339,7 +373,7 @@ test('legacy soap task records stay readable and resumable with public-only rule
   // A record stored while Soap was a contractor (2026-12-07) is still accepted on read.
   f.record(soapAssignee);
   assert.deepEqual(f.store.get(ID).assignee, soapAssignee);
-  assert.throws(() => f.service.accept({ task: { ...f.tasksById.get(ID), id: '00000000-0000-4000-8000-0000000000aa', description: 'op://Private/token' }, deviceId: 'device-test', assignee: soapAssignee, profile: 'opus-medium' }),
+  assert.throws(() => f.service.accept({ task: { ...f.tasksById.get(ID), id: '00000000-0000-4000-8000-0000000000aa', description: 'op://Private/token' }, deviceId: 'device-test', assignee: soapAssignee, profile: 'neon-high' }),
     { status: 400, code: 'task_soap_public_only' });
   await f.service.pickup(ID);
   const body = f.bodies[0];
@@ -349,10 +383,10 @@ test('legacy soap task records stay readable and resumable with public-only rule
   assert.match(body.prompt, /send_uncertain/);
 
   for (const secretBody of [
-    { title: 'API確認', description: 'op://Private/token を確認', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
-    { title: '1Password整理', description: '公開手順', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
-    { title: 'メモ確認', description: 'Brain/Private/memo.md を要約', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
-    { title: '口座確認', description: '口座番号を調べる', assignee: { kind: 'staff', staff: 'soap' }, profile: 'opus-medium' },
+    { title: 'API確認', description: 'op://Private/token を確認', assignee: { kind: 'staff', staff: 'soap' }, profile: 'neon-high' },
+    { title: '1Password整理', description: '公開手順', assignee: { kind: 'staff', staff: 'soap' }, profile: 'neon-high' },
+    { title: 'メモ確認', description: 'Brain/Private/memo.md を要約', assignee: { kind: 'staff', staff: 'soap' }, profile: 'neon-high' },
+    { title: '口座確認', description: '口座番号を調べる', assignee: { kind: 'staff', staff: 'soap' }, profile: 'neon-high' },
   ]) {
     assert.throws(() => taskAssignee(secretBody, options), { status: 400, code: 'task_assignee_invalid' });
   }

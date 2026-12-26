@@ -8,6 +8,7 @@ import { BridgeError, badRequest, conflict } from '../errors.mjs';
 import { normalizeRefInput } from '../refs/registry.mjs';
 import { sessionRefItem } from '../refs/items.mjs';
 import { hasPinnedInTree } from '../sessions/pin-guard.mjs';
+import { PUBLIC_PRESET } from '../sessions/work-parents.mjs';
 import { createTaskProposalStore } from './proposals.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -71,6 +72,15 @@ const assigneeValid = (a) => object(a) && (a.kind === 'owner' ? Object.keys(a).l
     && Object.keys(a).length === 3);
 const reportValid = (r) => r === null || (object(r) && bounded(r.summary, 600) && time(r.at));
 
+// The launch catalog also includes owner-manual Work choices. Task pickup is
+// automated: reject those choices before writing Linear and again on recovery.
+function taskProfile(options, id) {
+  const choice = options?.profiles?.find((p) => p.id === id);
+  if (!choice || choice.manual || choice.id === PUBLIC_PRESET
+    || (choice.presetParentProfile ?? choice.id) === 'carbon-high') return null;
+  return choice;
+}
+
 export function taskAssignee(body = {}, options) {
   const a = body.assignee === undefined ? { kind: 'owner' } : body.assignee;
   if (!object(a)) throw badRequest('task_assignee_invalid', 'assignee must be owner or staff');
@@ -81,8 +91,8 @@ export function taskAssignee(body = {}, options) {
   if (a.kind !== 'staff' || !Object.hasOwn(TASK_STAFF, a.staff) || Object.keys(a).some((k) => !['kind', 'staff'].includes(k))) {
     throw badRequest('task_assignee_invalid', 'choose a listed AI employee');
   }
-  if (typeof body.profile !== 'string' || !options?.profiles?.some((p) => p.id === body.profile)) {
-    throw badRequest('task_profile_invalid', 'choose a profile from session-options');
+  if (typeof body.profile !== 'string' || !taskProfile(options, body.profile)) {
+    throw badRequest('task_profile_invalid', 'choose an automatic Work profile from session-options');
   }
   return { assignee: { kind: 'staff', staff: a.staff, name: TASK_STAFF[a.staff].name }, profile: body.profile };
 }
@@ -334,7 +344,7 @@ export function createTaskDispatchService({ store, tasks, sessions = null, sessi
         if (existing && p) result = { session: existing };
         else {
           if (!p) throw conflict('task_brief_missing', 'the task has no brief frozen from its create request');
-          if (!sessionOptions().profiles.some((v) => v.id === r.profile)) throw badRequest('task_profile_unknown', 'the selected profile is no longer listed');
+          if (p.body.profile !== r.profile || !taskProfile(sessionOptions(), r.profile)) throw badRequest('task_profile_unknown', 'the selected profile is not eligible for automatic pickup');
           // The name is the owner's existing task title, not automation-authored copy.
           result = await sessions.createSession({ deviceId: r.deviceId, body: p.body, ownerName: true });
         }

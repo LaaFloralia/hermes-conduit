@@ -1074,8 +1074,14 @@ test('the owner creation records its paired device and never starts a session', 
 
 function taskSessionFixture() {
   const calls = [];
-  return { calls, options: () => ({ profiles: [{ id: 'opus-high', label: 'Opus 5.5', effort: 'high' }] }),
-    adapter: { async create(input) { calls.push(input); return { sessionId: 'task-agent', requested: { profile: input.profile, provider: 'claude', model: 'opus', effort: 'high' } }; },
+  const neon = { id: 'neon-high', label: 'Gemini 4 Neon', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' };
+  const carbon = { ...neon, id: 'carbon-high', label: 'Gemini 4 Carbon', model: 'gemini-4-carbon' };
+  return { calls, options: () => ({ profiles: [neon, carbon,
+    { ...carbon, id: 'preset-carbon-flagship', preset: true, presetParentProfile: carbon.id },
+    { id: 'preset-uncensored-abliterated', preset: true, manual: true, uncensored: true },
+  ] }),
+    quotaGate: async () => ({ decision: 'allow' }),
+    adapter: { async create(input) { calls.push(input); return { sessionId: 'task-agent', requested: { profile: input.profile, provider: neon.provider, model: neon.model, effort: neon.effort } }; },
       async status() { return { phase: 'awaiting_review', daemonStatus: 'idle', pending: [] }; } } };
 }
 
@@ -1087,7 +1093,7 @@ async function waitFor(testFn) {
 test('a paired staff create keeps Linear assigned to the owner and exposes its session in list and detail', async (t) => {
   const fake = fakeLinear(), sessions = taskSessionFixture();
   const { bridge, token } = await bridgeWith(fake, { sessions }); t.after(() => bridge.close());
-  const body = { id: uuid(81), title: 'AIの仕事', description: '確認して仕上げる', assignee: { kind: 'staff', staff: 'cto' }, profile: 'opus-high' };
+  const body = { id: uuid(81), title: 'AIの仕事', description: '確認して仕上げる', assignee: { kind: 'staff', staff: 'cto' }, profile: 'neon-high' };
   const created = await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token, key: 'staff-create', body });
   assert.equal(created.status, 201); assert.ok(['queued', 'running'].includes(created.body.data.run.state));
   await waitFor(() => fake.comments.size === 1);
@@ -1095,6 +1101,7 @@ test('a paired staff create keeps Linear assigned to the owner and exposes its s
   assert.equal(detail.body.data.run.state, 'running'); assert.deepEqual(detail.body.data.run.assignee, { kind: 'staff', staff: 'cto', name: 'Ada' }); assert.equal(detail.body.data.run.sessionRef, 'S1');
   const list = await bridge.request('/v1/linear-owner-tasks', { token }); assert.deepEqual(list.body.data.items[0].run, detail.body.data.run);
   assert.equal(fake.calls.find((c) => c.name === 'BridgeOwnerTaskCreate').variables.input.assigneeId, OWNER);
+  assert.equal(sessions.calls[0].profile, 'neon-high');
   assert.equal(sessions.calls[0].cwd, homedir()); assert.equal(sessions.calls[0].mode, 'bypass'); assert.match(sessions.calls[0].task.prompt, /Ada（CTO）/);
   const replay = await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token, key: 'staff-create', body }); assert.equal(replay.status, 201); assert.equal(sessions.calls.length, 1);
   const changed = await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token, key: 'other-assignment', body: { ...body, assignee: { kind: 'staff', staff: 'monet' } } });
@@ -1105,7 +1112,7 @@ test('a device without sessions:write cannot start or archive a task session', a
   const fake = fakeLinear(), sessions = taskSessionFixture();
   const { bridge, token } = await bridgeWith(fake, { sessions, linearOwnerTasks: { cleanup: () => {} } }); t.after(() => bridge.close());
   const tasksOnly = await bridge.token(['tasks:read', 'tasks:write']);
-  const staffBody = { id: uuid(85), title: 'AIの仕事', assignee: { kind: 'staff', staff: 'monet' }, profile: 'opus-high' };
+  const staffBody = { id: uuid(85), title: 'AIの仕事', assignee: { kind: 'staff', staff: 'monet' }, profile: 'neon-high' };
   const denied = await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token: tasksOnly, key: 'tasks-only-staff', body: staffBody });
   assert.equal(denied.status, 403); assert.equal(denied.body.error.code, 'insufficient_scope');
   assert.equal(fake.calls.filter((c) => c.name === 'BridgeOwnerTaskCreate').length, 0); assert.equal(sessions.calls.length, 0);
@@ -1123,7 +1130,8 @@ test('a device without sessions:write cannot start or archive a task session', a
 test('staff, profile and execution-store validation stop before the Linear create', async (t) => {
   const fake = fakeLinear(), sessions = taskSessionFixture(); const { bridge, token } = await bridgeWith(fake, { sessions }); t.after(() => bridge.close());
   for (const [i, extra] of [{ assignee: { kind: 'staff', staff: 'cfo' } }, { assignee: { kind: 'staff', staff: 'cfo' }, profile: 'alias' },
-    { assignee: { kind: 'staff', staff: 'bad' }, profile: 'opus-high' }, { assignee: { kind: 'owner' }, profile: null }].entries()) {
+    ...['carbon-high', 'preset-carbon-flagship', 'preset-uncensored-abliterated'].map((profile) => ({ assignee: { kind: 'staff', staff: 'cfo' }, profile })),
+    { assignee: { kind: 'staff', staff: 'bad' }, profile: 'neon-high' }, { assignee: { kind: 'owner' }, profile: null }].entries()) {
     const result = await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token, key: `invalid-${i}`, body: { id: uuid(82), title: '題名', ...extra } }); assert.equal(result.status, 400);
   }
   writeFileSync(`${bridge.stateDir}/task-runs.json`, '{');
@@ -1152,7 +1160,7 @@ test('complete requires write plus read, If-Match and Idempotency-Key and can co
 test('the staff complete API archives its session and preserves the report in a Linear comment', async (t) => {
   const fake = fakeLinear(), sessions = taskSessionFixture(); let cleanups = 0;
   const { bridge, token } = await bridgeWith(fake, { sessions, linearOwnerTasks: { cleanup: () => { cleanups++; } } }); t.after(() => bridge.close());
-  await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token, key: 'staff-complete-create', body: { id: uuid(84), title: 'AIの仕事', assignee: { kind: 'staff', staff: 'monet' }, profile: 'opus-high' } });
+  await bridge.request('/v1/linear-owner-tasks', { method: 'POST', token, key: 'staff-complete-create', body: { id: uuid(84), title: 'AIの仕事', assignee: { kind: 'staff', staff: 'monet' }, profile: 'neon-high' } });
   await waitFor(() => fake.comments.size === 1);
   const report = createTaskDispatchService({ store: createTaskRunStore({ dir: bridge.stateDir }), sessionStore: createSessionStore({ file: `${bridge.stateDir}/sessions.json` }) });
   await report.report(uuid(84), '完成。試験成功。残件なし。', 'task-agent');
@@ -1161,7 +1169,7 @@ test('the staff complete API archives its session and preserves the report in a 
   const result = await bridge.request(`/v1/linear-owner-tasks/${uuid(84)}/complete`, { method: 'POST', token, key: 'staff-complete', headers: { 'if-match': task.updatedAt } });
   assert.equal(result.status, 200); assert.equal(result.body.data.sessionArchived, true); assert.equal(cleanups, 1);
   assert.ok(createSessionStore({ file: `${bridge.stateDir}/sessions.json` }).get(task.run.sessionId).archivedAt);
-  assert.match([...fake.comments.values()].find((c) => c.body.startsWith('[laa-bridge] 完了')).body, /S1・AIの仕事・Monet・Opus 5.5 · High.*\n完成。試験成功。残件なし。/s);
+  assert.match([...fake.comments.values()].find((c) => c.body.startsWith('[laa-bridge] 完了')).body, /S1・AIの仕事・Monet・Gemini 4 Neon · High.*\n完成。試験成功。残件なし。/s);
 });
 
 test('comment UUID reconciliation prevents a second comment after a lost response', async () => {
