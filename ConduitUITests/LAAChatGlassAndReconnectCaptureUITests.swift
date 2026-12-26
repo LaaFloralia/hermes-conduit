@@ -16,10 +16,12 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         captureReconnect(app, name)
     }
 
+    // Full-bleed artwork for the 390pt glass series, including reconnect.
+    // Header and underlap stress tests still request the dense checker explicitly.
     private func launchChatFixture(
         fixture: String,
         kind: String = "photo",
-        photo: String? = "busy",
+        photo: String? = "busy-portrait",
         bubble: String = "glass",
         dark: Bool = false,
         screen: CGSize = CGSize(width: 390, height: 844),
@@ -156,15 +158,12 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
     }
 
     func testCaptureSet1BusyPhotoGlassAndAdaFiveButtonBarLightAndDark() {
-        // Use the same full-bleed portrait behind both glass conversations.
-        // Reconnect and header coverage keep the dense, fitted checkerboard.
-        let photo = "busy-portrait"
         for dark in [false, true] {
             let scheme = dark ? "dark" : "light"
 
             // Set 1: busy photo + Liquid Glass including ✨ reaction chip edge
             do {
-                let app = launchChatFixture(fixture: "owner-fix", photo: photo, dark: dark)
+                let app = launchChatFixture(fixture: "owner-fix", dark: dark)
                 defer { app.terminate() }
                 XCTAssertTrue(app.buttons["chat.message.copy"].firstMatch.waitForExistence(timeout: 10))
                 Thread.sleep(forTimeInterval: 1.0)
@@ -175,7 +174,6 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
             do {
                 let app = launchChatFixture(
                     fixture: "owner-fix-full",
-                    photo: photo,
                     dark: dark,
                     extra: ["-LAA_FIXTURE_PROFILE", "laa-cto"]
                 )
