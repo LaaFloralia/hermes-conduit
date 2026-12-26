@@ -2,6 +2,10 @@
 
 最初に読む入口。社長の呼び名は「AIアプリ」「LAAアプリ」。ここには現行の進め方と状態だけを置き、経緯はgit logとLinearに任せる。古くなった記述は書き足さずに置き換える。
 
+## 2026-12-27｜Hortensia Chat Track B — merged, not a delivery receipt
+
+`req_b594f9f8487c` is integrated with Track A at `12d3e31a2` (preflight passed). [Photo and glass review](reviews/chat-photo-track-b-20261226.md). Preserve the unboxed names/times and opaque role labels. Verify the next shared Xcode Cloud build number against the latest upload before starting TestFlight. Only close delivery against a descendant containing this change, with internal group readback, Mac mini signed installation and a passing post gate. The earlier Track A delivery does not cover this patch.
+
 ## 2026-12-26｜Chat「接続を再試行」P0/N1根治・Chat写真+Liquid Glass 3点改修・Work複数桁サブエージェント数折り返し解消・Iris Phase 3 R5 PASS（Mac Catalyst）（`fup_eb7db8d507b8` / `req_8a46d2e0247c`, `fup_424c39dc02e7` / `req_550ee673b055`, `req_459e47088bb7`, `req_f6d7f09a5609`）
 
 - Change:
