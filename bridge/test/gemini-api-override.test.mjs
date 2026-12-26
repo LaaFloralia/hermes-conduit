@@ -8,6 +8,7 @@ import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
 import { createSessionStore } from '../src/sessions/store.mjs';
 import { validateFlowConfig } from '../src/flow/config.mjs';
+const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
 
 test('geminiApiOverrideActive and mapGeminiApiProfile map Neon/Hydrogen/3p cleanly', () => {
   assert.equal(geminiApiOverrideActive({ LAA_GEMINI_API_OVERRIDE: '1' }), true);
@@ -68,7 +69,7 @@ test('validateFlowConfig limits API overrides to advisor and verifier', () => {
     },
     verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'opus-medium' },
   };
-  const cfg = validateFlowConfig(raw, { apiOverride: true, claudeMax: true });
+  const cfg = validateFlowConfig(raw, { apiOverride: true, claudeMax: true, now: AFTER_WINDOW });
   assert.equal(cfg.advisorProfiles[1].profile, 'pi-api-neon-high');
   assert.deepEqual(cfg.implementation, raw.implementation);
   assert.equal(cfg.verifier.route, 'pi-api-neon-high');
@@ -76,11 +77,11 @@ test('validateFlowConfig limits API overrides to advisor and verifier', () => {
   assert.throws(() => validateFlowConfig({
     ...raw,
     implementation: { defaultProfile: 'deepseek-flash-high', allowedProfiles: ['deepseek-flash-high'] },
-  }, { apiOverride: true }), /implementation_allowedProfiles_invalid/);
+  }, { apiOverride: true, now: AFTER_WINDOW }), /implementation_allowedProfiles_invalid/);
   assert.throws(() => validateFlowConfig({
     ...raw,
     implementation: { defaultProfile: 'deepseek-uncensored-high', allowedProfiles: ['deepseek-uncensored-high'] },
-  }, { apiOverride: true }), /implementation_allowedProfiles_invalid/);
+  }, { apiOverride: true, now: AFTER_WINDOW }), /implementation_allowedProfiles_invalid/);
 });
 
 function makeServiceFixture(t, { daemon = null, log = null } = {}) {

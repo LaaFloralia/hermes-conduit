@@ -1,4 +1,4 @@
-import { FLOW_PARENTS } from './routing.mjs';
+import { activeFlowParents, FLOW_PARENTS } from './routing.mjs';
 // Reads the requirement flow's routing. The file next to this module is the
 // shipped default; an HQ file (hq/harness/requirement-flow.json, or the path in
 // LAA_BRIDGE_FLOW_CONFIG) overrides it key by key, so the adviser or an
@@ -11,7 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { geminiApiOverrideActive, mapGeminiApiProfile } from '../sessions/gemini-api-override.mjs';
-import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile, resolveModelsFile } from '../sessions/options.mjs';
+import { claudeMaxEnabledFromFile, isClaudeSubscriptionProfile, readModelsRegistry, resolveModelsFile } from '../sessions/options.mjs';
 
 const DEFAULT_FILE = join(dirname(fileURLToPath(import.meta.url)), 'requirement-flow.json');
 const PROFILE = /^[a-z0-9][a-z0-9._-]{0,62}$/;
@@ -70,7 +70,7 @@ function merge(base, over) {
 }
 
 // Returns a normalized config or throws an Error whose message is a short code.
-export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(), claudeMax, modelsFile } = {}) {
+export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(), claudeMax, modelsFile, registry, now } = {}) {
   if (!isObject(raw)) throw new Error('config_not_object');
   if (Object.keys(raw).some((key) => !CONFIG_KEYS.has(key))) throw new Error('unknown_config_key');
   const claudeMaxActive = typeof claudeMax === 'boolean'
@@ -98,13 +98,15 @@ export function validateFlowConfig(raw, { apiOverride = geminiApiOverrideActive(
   const impl = raw.implementation ?? {};
   if (Object.keys(impl).some((key) => !['allowedProfiles', 'defaultProfile', 'comment'].includes(key))) throw new Error('unknown_implementation_key');
   const rawAllowed = Array.isArray(impl.allowedProfiles) ? impl.allowedProfiles : [];
+  const reg = registry !== undefined ? registry : readModelsRegistry(modelsFile ? { file: modelsFile } : undefined);
+  const activeParents = activeFlowParents({ registry: reg, now });
   // No configuration, quota signal or API override can add another Work parent.
-  if (!rawAllowed.includes('neon-high') || !rawAllowed.every(p => FLOW_PARENTS.includes(p))) {
+  if (!rawAllowed.includes('neon-high') || !rawAllowed.every(p => activeParents.includes(p))) {
     throw new Error('implementation_allowedProfiles_invalid');
   }
   if (impl.defaultProfile !== 'neon-high') throw new Error('implementation_defaultProfile_invalid');
   const defaultProfile = impl.defaultProfile;
-  const allowedProfiles = FLOW_PARENTS.filter(id => rawAllowed.includes(id));
+  const allowedProfiles = activeParents.filter(id => rawAllowed.includes(id) || !FLOW_PARENTS.includes(id));
   const when = raw.advisorWhen ?? {};
   if (!SIZES.includes(when.minSize) || !Array.isArray(when.risk) || !when.risk.every((risk) => RISKS.includes(risk))) throw new Error('advisorWhen_invalid');
   const int = (value, field, min, max) => { if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${field}_invalid`); return value; };
@@ -210,13 +212,13 @@ function readJson(file) {
   return JSON.parse(readFileSync(file, 'utf8'));
 }
 
-export function loadFlowConfig({ file = resolveFlowConfigFile(), defaults = DEFAULT_FILE, apiOverride = geminiApiOverrideActive(), claudeMax, modelsFile } = {}) {
+export function loadFlowConfig({ file = resolveFlowConfigFile(), defaults = DEFAULT_FILE, apiOverride = geminiApiOverrideActive(), claudeMax, modelsFile, registry, now } = {}) {
   const base = readJson(defaults);
   const problems = [];
   let merged = base;
   let override = null;
   try { override = readJson(file); } catch (error) { if (error.code !== 'ENOENT') problems.push('override_unreadable'); }
-  const validateOpts = { apiOverride, claudeMax, modelsFile };
+  const validateOpts = { apiOverride, claudeMax, modelsFile, registry, now };
   if (override) {
     try { validateFlowConfig(merge(base, override), validateOpts); merged = merge(base, override); } catch (error) { problems.push(`override_ignored:${error.message}`); }
   }

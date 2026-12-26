@@ -7,6 +7,7 @@ import { loadFlowConfig } from '../src/flow/config.mjs';
 import { sessionOptionsFrom } from '../src/sessions/options.mjs';
 
 const base = '/Users/laa/hq/harness/';
+const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
 const registry = JSON.parse(readFileSync(base + 'models.json', 'utf8'));
 for (const [label, googleState, gptState, opusFallback] of [
   ['healthy', 'healthy', 'healthy', false],
@@ -23,7 +24,7 @@ for (const [label, googleState, gptState, opusFallback] of [
       if (oldGpt === undefined) delete process.env.LAA_GPT_STATE; else process.env.LAA_GPT_STATE = oldGpt;
     });
     const normal = opusFallback ? 'opus-medium' : 'neon-high';
-    const flow = loadFlowConfig({ file: base + 'requirement-flow.json', apiOverride: false, claudeMax: true });
+    const flow = loadFlowConfig({ file: base + 'requirement-flow.json', apiOverride: false, claudeMax: true, now: AFTER_WINDOW });
     assert.equal(flow.implementation.defaultProfile, 'neon-high');
     assert.deepEqual(flow.implementation.allowedProfiles, ['neon-high', 'neon-xhigh']);
     assert.equal(sessionOptionsFrom(registry).defaultProfile, 'neon-high');
@@ -34,15 +35,15 @@ for (const [label, googleState, gptState, opusFallback] of [
       ['GazaniaのUIデザイン', 'opus-xhigh'], ['Gazania', opusFallback ? 'opus-xhigh' : 'neon-xhigh'],
     ]) {
       const grade = gradeSession({ prompt });
-      const route = planRoute(grade, { registry });
+      const route = planRoute(grade, { registry, now: AFTER_WINDOW });
       const elevated = grade.important3D || grade.domain === 'trading' || ['Hard', 'Critical'].includes(grade.tier);
       assert.equal(route.profile, elevated ? 'neon-xhigh' : 'neon-high', prompt);
       assert.equal(route.fallback, null);
       if (grade.domain === 'design' || grade.threeD) {
-        const child = planRoute(grade, { registry, isChild: true, parentProvider: 'antigravity' });
+        const child = planRoute(grade, { registry, isChild: true, parentProvider: 'antigravity', now: AFTER_WINDOW });
         assert.equal(child.profile?.replace('opus-56-', 'opus-'), expected, prompt);
       }
-      const pkg = routePackageProfile({ title: prompt, profile: 'opus-max' }, flow.implementation);
+      const pkg = routePackageProfile({ title: prompt, profile: 'opus-max' }, { ...flow.implementation, now: AFTER_WINDOW });
       assert.equal(pkg.profile, /Gazania|難しい/.test(prompt) ? 'neon-xhigh' : 'neon-high', prompt);
     }
   });

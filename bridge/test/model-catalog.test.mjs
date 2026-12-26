@@ -43,6 +43,7 @@ test('normalizeModelKey, stripEffortSuffix and dedupeEfforts match Swift normali
 
 test('live models.json 4-entrance reconciliation matches canonical catalog and preserves local speech', () => {
   const table = loadLive();
+  if (table.dispatch?.astraParentWindow) table.dispatch.astraParentWindow.enabled = false;
   const opts = sessionOptionsFrom(table);
   const rec = reconcileEntrances(table, opts);
 

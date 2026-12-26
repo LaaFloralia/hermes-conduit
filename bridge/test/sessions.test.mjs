@@ -1243,7 +1243,8 @@ test('New Session limits automatic parents to Neon and reserves Carbon and non-c
   const choices = sessionOptionsReader({ file: '/Users/laa/hq/harness/models.json' });
   const grants = [];
   const adapter = fakeDelegation(choices().switchProfiles);
-  const ctx = await boot(t, { adapter, sessions: { choices, quotaGate: async (request) => {
+  const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
+  const ctx = await boot(t, { adapter, now: () => AFTER_WINDOW, sessions: { choices, quotaGate: async (request) => {
     grants.push(request);
     return { decision: 'allow', profile: request.profile, reason: 'test_open' };
   } } });
@@ -1309,6 +1310,7 @@ test('New Session limits automatic parents to Neon and reserves Carbon and non-c
     adapter: ctx.adapter,
     findWorkspace: async () => ({ id: ctx.workspaceId, path: ctx.repo }),
     choices,
+    now: () => AFTER_WINDOW,
     quotaGate: async (request) => ({ decision: 'allow', profile: request.profile, reason: 'test_open' }),
   });
   for (const profile of ['pi-opengateway-deepseek-flash-santa-high', 'carbon-high', 'preset-carbon-flagship', abliterated, 'pi-gpt-6.3-astra-high', 'opus-high']) {

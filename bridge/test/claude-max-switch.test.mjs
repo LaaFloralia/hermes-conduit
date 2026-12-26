@@ -31,6 +31,7 @@ import { startBridge } from './helpers.mjs';
 
 // Matches any standalone Claude-subscription profile id (opus-*, sonnet-*, mythos-*, haiku-*, fable-*),
 // while NOT matching Antigravity 3p (agy-opus-*, agy-sonnet-*) or Pi API (pi-api-opus-*, pi-api-mythos-*).
+const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
 const CLAUDE_SUB_ID_IN_TEXT = /(?<![a-z0-9-])(?:opus|sonnet|mythos|haiku|fable)-[a-z0-9-]+|(?<![a-z0-9-])opus-\*/i;
 
 const ON_PROFILE_RULE_SNAPSHOT = '- "profile" is one of: neon-high, neon-xhigh, opus-medium, opus-high, opus-max, agy-opus-medium, agy-opus-high, sonnet-high, sonnet-medium, hydrogen-high, hydrogen-medium. Default neon-high. Parent package profiles stay strictly non-DSH (under temporary Gemini API override use pi-api-neon-high / pi-api-hydrogen-high; otherwise ordinary coding, wiring, UI implementation from an existing spec, verification, ops and large multi-part work -> neon-high (default); neon-xhigh ONLY for visual design/Studio/image/motion, genuinely hard optimization or architecture, or when the owner asked for XHigh in words, and such a package must set "xhighReason" to one of visual-design, hard-optimization, owner-explicit and name it in its title or purpose (the Bridge seat gate moves an unjustified neon-xhigh to neon-high); heavy Claude-side architecture/implementation -> opus-max (via laa-quota-gate); simple/light (docs, ledger, records, settings, renames, small well-specified fixes) -> agy-opus-medium, agy-opus-high when the task needs care (always the agy-opus-* id, never opus-*: laa-quota-gate substitutes opus-medium / opus-high only when Antigravity 3p is closed, Hydrogen only when both are closed), Japanese drafting -> hydrogen-high, mythos-high only when the design states why the package is non-confidential hard design or important design direction (manual seat, CVP boundary, no substitute)). Implementation parents may spawn child-only SWE-2.1 (swe-high) + DSH (deepseek-flash-high, LAA_DSH_TOOLS_PROFILE=worker, non-private tasks only; never dsh-refuseless, never DSH parents or flow packages, never retired seats).';
@@ -222,7 +223,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(allPresets.some((p) => p.id === 'preset-carbon-flagship' && p.provider === 'antigravity' && p.manual === true), 'Apex Carbon preset present under Antigravity');
   assert.ok(!opts.chat.models.some((m) => String(m.model).startsWith('preset:')), 'presets never leak into Staff Chat');
 
-  const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true });
+  const cfg = loadFlowConfig({ file: '/Users/laa/hq/harness/requirement-flow.json', apiOverride: false, claudeMax: true, now: AFTER_WINDOW });
   assert.equal(cfg.claudeMax, true);
   const direct = 'pi-deepinfra-deepseek-flash-high';
   const parent = 'neon-high';
@@ -234,7 +235,7 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.equal(cfg.implementation.defaultProfile, parent);
   assert.equal(cfg.verifier.route, direct);
   for (const profile of ['opus-medium', direct, parent]) {
-    assert.equal(routePackageProfile({ profile }, cfg.implementation).profile, parent);
+    assert.equal(routePackageProfile({ profile }, { ...cfg.implementation, now: AFTER_WINDOW }).profile, parent);
   }
   // DeepInfra DS1214 (pi-deepinfra) added as active manual non-confidential Session/Chat pick;
   // Refuseless DS1214 Abliterated stays uncensored manual pick; standard DS1214 / Free / retired Ember Free stay excluded.
@@ -320,15 +321,15 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   assert.ok(!brief.prompt.includes('2026-12-08'));
 
   for (const [domain, tier, profile] of [['architecture','S','neon-high'],['implementation','M','neon-high'],['security','Hard','neon-xhigh'],['design','L','neon-high'],['trading','L','neon-xhigh']]) {
-    const result = planRoute({ domain, tier }, { registry: liveTable });
+    const result = planRoute({ domain, tier }, { registry: liveTable, now: AFTER_WINDOW });
     assert.equal(result.profile, profile);
     assert.equal(result.worker, 'pi-opengateway-deepseek-flash-santa-high');
     assert.equal(result.fallback, null);
     const sub = ['S', 'M'].includes(tier) ? result.worker.replace(/-high$/, '-medium') : result.worker;
-    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude' }).profile, domain === 'design' ? 'opus-high' : sub);
+    assert.equal(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'claude', now: AFTER_WINDOW }).profile, domain === 'design' ? 'opus-high' : sub);
   }
-  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable}).profile, 'neon-xhigh');
-  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable, isChild: true}).profile, 'opus-56-xhigh');
+  assert.equal(planRoute({domain: 'design', threeD: true, tier: 'Hard'}, {registry: liveTable, now: AFTER_WINDOW}).profile, 'neon-xhigh');
+  assert.equal(planRoute({domain: 'design', threeD: true, important3D: true, tier: 'M'}, {registry: liveTable, isChild: true, now: AFTER_WINDOW}).profile, 'opus-56-xhigh');
   {
     const rows = opts.switchProfiles;
     assert.ok(rows.some(row => row.id === 'opus-56-xhigh' && row.model === 'claude-opus-5-6' && row.effort === 'xhigh' && row.provider === 'claude'));
@@ -336,16 +337,16 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
   }
   const missingDesign = structuredClone(liveTable);
   delete missingDesign.profiles['opus-56-xhigh'];
-  assert.deepEqual(planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missingDesign, isChild:true}), {hold:'studio_route_unavailable'});
-  const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable});
+  assert.deepEqual(planRoute({domain:'design', threeD:true, important3D:true, tier:'Critical'}, {registry:missingDesign, isChild:true, now: AFTER_WINDOW}), {hold:'studio_route_unavailable'});
+  const small = planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, now: AFTER_WINDOW});
   assert.equal(small.profile, 'neon-high');
   assert.equal(small.preset, 'preset-helium-ds1214');
   assert.equal(small.worker, 'pi-opengateway-deepseek-flash-santa-high');
-  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude'}).profile, small.worker.replace(/-high$/, '-medium'));
+  assert.equal(planRoute({domain: 'implementation', tier: 'S'}, {registry: liveTable, isChild: true, parentProvider: 'claude', now: AFTER_WINDOW}).profile, small.worker.replace(/-high$/, '-medium'));
   const normal = structuredClone(liveTable);
   normal.dispatch.claudeWork.surge = false;
   for (const [tier, effort] of [['S','high'],['Hard','xhigh']]) {
-    const pair = planRoute({domain:'implementation', tier}, {registry:normal});
+    const pair = planRoute({domain:'implementation', tier}, {registry:normal, now: AFTER_WINDOW});
     assert.equal(pair.profile, 'neon-' + effort);
     assert.ok(pair.worker.endsWith('-high'));
   }
@@ -356,9 +357,9 @@ test('live HQ models.json (Claude Max subscription, DS workers and Colab): flow 
     ['design', 'M', 'opus-medium'],
     ['review', 'Hard', 'pi-gpt-6.3-astra-high'],
   ]) {
-    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google' }), { profile: expectedChild, fallback: null, worker: null, advisor: null });
+    assert.deepEqual(planRoute({ domain, tier }, { registry: liveTable, isChild: true, parentProvider: 'pi-google', now: AFTER_WINDOW }), { profile: expectedChild, fallback: null, worker: null, advisor: null });
   }
-  assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: ['neon-high','neon-xhigh'], claudeMax: true }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
+  assert.deepEqual(routePackageProfile({ title: 'Bridge｜テスト', profile: 'neon-xhigh' }, { allowedProfiles: ['neon-high','neon-xhigh'], claudeMax: true, now: AFTER_WINDOW }), { profile: 'neon-high', rule: 'xhigh_unjustified', from: 'neon-xhigh' });
 });
 
 test('claudeMax=off: sessionOptionsFrom and retainedProfile exclude all Claude-subscription profiles even if picker rows remain', async (t) => {

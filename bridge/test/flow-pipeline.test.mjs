@@ -58,7 +58,7 @@ function harness(t, { config: over = {}, claudeMax, staff = null, reporterFails 
   const iso = () => new Date(clock.now).toISOString();
   writeFileSync(join(dir, 'roster.yaml'), ROSTER);
   writeFileSync(join(dir, 'override.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml') }, ...over }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), ...(claudeMax !== undefined ? { claudeMax } : {}) });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), now: now(), ...(claudeMax !== undefined ? { claudeMax } : {}) });
   assert.deepEqual(config().problems, []);
   const projects = createProjectStore({ file: join(dir, 'projects.json'), now });
   projects.mutate((all) => { all[P] = { id: P, name: '案件A', nameSource: 'owner', version: 1, createdAt: iso(), updatedAt: iso(), requirements: [] }; });
@@ -994,7 +994,7 @@ test('onMonetEvent fires once for new monet session.returned events and createSu
   const sessionStore = { get: (id) => rows.get(id) ?? null, all: () => [...rows.values()] };
   writeFileSync(join(dir, 'roster.yaml'), ROSTER);
   writeFileSync(join(dir, 'override.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml') } }));
-  const config = () => loadFlowConfig({ file: join(dir, 'override.json') });
+  const config = () => loadFlowConfig({ file: join(dir, 'override.json'), now: now() });
 
   const seen = [];
   const pipeline = createFlowPipeline({

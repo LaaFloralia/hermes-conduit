@@ -51,8 +51,8 @@ import { createModelSwitcher, joinedHistory, actsFreely } from './model-switch.m
 import { geminiApiOverrideActive, mapGeminiApiProfile } from './gemini-api-override.mjs';
 import { checkQuotaGate, quotaBlockedError } from './quota-gate.mjs';
 import { isFixedWorkProfile } from './assignment.mjs';
-import { sessionOptionsReader } from './options.mjs';
-import { matchesWorkParent, PUBLIC_PRESET, sameNeonTransport, validParentPreset } from './work-parents.mjs';
+import { isClaudeSubscriptionProfile, sessionOptionsReader } from './options.mjs';
+import { astraParentWindow, matchesWorkParent, PUBLIC_PRESET, sameNeonTransport, validParentPreset } from './work-parents.mjs';
 import { admitRoute, gradeSession, raiseGrade, planRoute, isStandingProfile, isPiGooglePrimary, isPiGoogleMandatory, isConfidentialSession, ROUTE_POLICY } from './auto-router.mjs';
 
 // Kept exported from here for callers and tests that read a feature list
@@ -409,6 +409,8 @@ export function createSessionService({
     const options = launchChoices();
     const claudeMax = typeof choices.claudeMax === 'function' ? choices.claudeMax() : undefined;
     const registry = typeof choices.registry === 'function' ? choices.registry() : undefined;
+    const nowMs = now();
+    const astraWindow = astraParentWindow(registry, nowMs);
     const lookup = (id) => options.profiles.find((item) => item.id === id) ?? options.switchProfiles?.find((item) => item.id === id);
     const piGooglePrimary = isPiGooglePrimary(registry);
     const piGoogleMandatory = isPiGoogleMandatory(registry);
@@ -418,14 +420,14 @@ export function createSessionService({
       ...(piGooglePrimary ? ['pi-google'] : []),
     ];
     const standingOffered = (id) => {
-      const item = isStandingProfile(id, { claudeMax, registry }) ? lookup(id) : null;
+      const item = isStandingProfile(id, { claudeMax, registry, now: nowMs }) ? lookup(id) : null;
       return item?.available !== false && standingProviders.includes(item?.provider) ? item : null;
     };
     let autoRoute = null;
     let admission = null;
     if (automatic) {
       const grade = await raiseGrade(floor, { decider: flowGrader });
-      const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role, claudeMax, registry });
+      const plan = planRoute(grade, { isChild: parent !== null, parentProvider, role, claudeMax, registry, now: nowMs });
       // A quota substitution may not widen a parent route, even with a stale gate.
       admission = await admitRoute(plan, { check, offered: standingOffered, quotaError: quotaBlockedError, workParent });
       profile = plan.profile;
@@ -469,10 +471,19 @@ export function createSessionService({
     }
     // Reject forbidden effort on the resolved seat before reporting eligibility.
     assertMaxEffortAllowed(offered.effort, offered.provider);
+    const claudeSeat = ['claude', 'claude-api', 'pi-claude-api'].includes(offered.provider)
+      || ['claude', 'claude-api', 'pi-claude-api'].includes(offered.harness)
+      || isClaudeSubscriptionProfile(offered.id, registry)
+      || /^(?:agy-)?(?:opus|sonnet|mythos)-/i.test(offered.id ?? '')
+      || /claude-(?:opus|sonnet|mythos)/i.test(offered.model ?? '');
+    if (astraWindow?.claudePreserved === true && !isOwnerManualPick
+      && (workParent || parentId !== null) && claudeSeat) {
+      throw conflict('claude_preserved_window', 'Claude Work and child sessions are preserved during the Astra parent window; use Astra or an explicit manual selection');
+    }
     if (workParent) {
       const manualPublic = isOwnerManualPick && !resumedFrom && !confidential && body.profile === PUBLIC_PRESET;
       const seat = automatic ? lookup(profile) : offered;
-      if (!matchesWorkParent(launchProfileId, seat)
+      if (!matchesWorkParent(launchProfileId, seat, { registry, now: nowMs })
         || (seat.id === 'carbon-high' && !isOwnerManualPick)
         || (presetSpec && (!validParentPreset(presetSpec) || presetSpec.parentProfile !== seat.id))
         || (launchProfileId === PUBLIC_PRESET && (!manualPublic || presetSpec?.id !== PUBLIC_PRESET))) {
@@ -602,7 +613,7 @@ export function createSessionService({
               reason: verdict.reason ?? null, detail: verdict.detail ?? null, resetsAt: verdict.resetsAt ?? null });
       }
     }
-    if (workParent && !matchesWorkParent(presetSpec?.id ?? effectiveProfile, offered)
+    if (workParent && !matchesWorkParent(presetSpec?.id ?? effectiveProfile, offered, { registry, now: nowMs })
       && !sameNeonTransport(profile, offered, quotaSubstitution?.reason)) {
       throw badRequest('model_choice_invalid', 'invalid resolved Work parent');
     }

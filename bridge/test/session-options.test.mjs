@@ -514,7 +514,9 @@ test('Claude Code and Pi API routes are manual, metered choices behind an exact 
 test('only GPT-6.3 Astra via Pi is active for Session and Chat', async () => {
   const { readFileSync } = await import('node:fs');
   const liveTable = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
-  const options = sessionOptionsFrom(liveTable);
+  const standingTable = structuredClone(liveTable);
+  if (standingTable.dispatch?.astraParentWindow) standingTable.dispatch.astraParentWindow.enabled = false;
+  const options = sessionOptionsFrom(standingTable);
   const piGptModels = options.models.filter((m) => m.provider === 'pi');
   assert.deepEqual(
     piGptModels.map((m) => [m.harnessId, m.model, m.label, m.billing, m.metered ?? false, m.onHold]),

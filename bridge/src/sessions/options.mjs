@@ -439,7 +439,7 @@ function pickerOptions(table, availability) {
   const published = validDefault ? [...profiles.values()] : [];
   const usedHarnesses = new Set(allModels.flatMap((row) => [row.harnessId, row.fastHarness]));
   // Models and switchProfiles also supply running-session efforts and Chat. Narrow only launch choices.
-  const parents = parentChoices(published);
+  const parents = parentChoices(published, { registry: table });
   const effectiveDefault = parents.find(p => p.id === 'neon-high' && p.available !== false)?.id ?? null;
   const result = { profiles: parents, switchProfiles: published,
     defaultProfile: effectiveDefault, defaultMode: 'bypass',

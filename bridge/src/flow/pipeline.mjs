@@ -28,7 +28,7 @@ import { detectStaffConflicts, parseDesign, parseSlip, parseVerdict } from './pa
 import { advisorRepair, advisorTask, clipBytes, packageTask, reworkPrompt, staffPrompt, synthesizeDesign, verifyPrompt } from './prompts.mjs';
 import { mergeAcceptance } from './requirements.mjs';
 import { reconcileCheckedReturns, returnTarget } from './closure.mjs';
-import { routePackageProfile } from './routing.mjs';
+import { activeFlowParents, routePackageProfile } from './routing.mjs';
 import { pickStaff, readRoster } from './staffing.mjs';
 import { CLOSED_STATES, PACKAGE_ID } from './store.mjs';
 import { candidateHash, checkCandidateTransfer, evaluateVerificationStages, extractOriginalItems, missingStagesMessage, selectVerifierRoute } from './verify-stages.mjs';
@@ -59,7 +59,8 @@ const chars = (value, max) => { const all = [...String(value ?? '')]; return all
 const codeOf = (error) => (error instanceof BridgeError ? error.code : error?.message && /^[a-z0-9_:.-]{1,80}$/i.test(error.message) ? error.message : 'internal_error');
 
 export function createFlowPipeline({ flows, inbox, requirements, projects, sessionStore, decisionStore, decisions = null, findingStore = null,
-  followupStore = null, runners, config, reporter = null, onMonetEvent = null, verifyGate = null, failureIndex = null, now = () => Date.now(), log = null }) {
+  followupStore = null, runners, config, reporter = null, onMonetEvent = null, verifyGate = null, failureIndex = null, registry = null, now = () => Date.now(), log = null }) {
+  const flowAllowedProfiles = (cfg) => activeFlowParents({ registry: registry ?? undefined, now: now() }).filter((id) => cfg.implementation.allowedProfiles.includes(id));
   const stamp = () => new Date(now()).toISOString();
   const busy = new Set();
   const background = new Set();
@@ -518,7 +519,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         parsed = { ok: false, error: 'advisor_session_gone', fatal: true };
       } else {
         parsed = parseDesign(text, {
-          allowedProfiles: cfg.implementation.allowedProfiles,
+          allowedProfiles: flowAllowedProfiles(cfg),
           defaultProfile: cfg.implementation.defaultProfile,
           root: ROOT,
           staffRoles,
@@ -580,7 +581,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
     const packages = design.packages.map((item) => {
       // The seat gate (routing.mjs) settles the adviser's profile before anything is stored.
       const seat = routePackageProfile(item, { request: flow.request, size: flow.size ?? flow.request?.size ?? null,
-        allowedProfiles: cfg.implementation.allowedProfiles });
+        allowedProfiles: flowAllowedProfiles(cfg), registry: registry ?? undefined, now: now() });
       return {
         id: item.id, requirementId: ids[item.requirement], title: item.title, profile: seat.profile, requestedProfile: item.requestedProfile ?? null,
         ...(seat.rule ? { profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } } : {}),
@@ -1059,7 +1060,7 @@ export function createFlowPipeline({ flows, inbox, requirements, projects, sessi
         assertOwnerApprovalUnlocked(reqRow);
         // Queued packages designed before the seat gate existed get the same rule at dispatch.
         const seat = routePackageProfile(ready, { request: current.request, size: current.size ?? current.request?.size ?? null,
-          allowedProfiles: cfg.implementation.allowedProfiles });
+          allowedProfiles: flowAllowedProfiles(cfg), registry: registry ?? undefined, now: now() });
         if (seat.rule) {
           flows.setPackage(flow.id, ready.id, (draft) => Object.assign(draft, { profile: seat.profile,
             profileRouting: { from: seat.from, to: seat.profile, rule: seat.rule, at: stamp() } }));

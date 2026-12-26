@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const profile = 'pi-gpt-6.3-astra-high';
+const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
 const registry = {
   orchestratorPresets: [{ id: 'preset-helium-ds1214', parentProfile: 'neon-high' }],
   profiles: {
@@ -92,7 +93,7 @@ test('Neon launches general work and Studio child holds without an Opus subscrip
       body: { requestId: `neon-parent-${launches.length}`, prompt } });
     assert.equal(result.session.profile, expectedLaunch);
     if (expectedFlow) {
-      assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false }).profile, expectedFlow);
+      assert.equal(routePackageProfile({ title: prompt, profile: 'neon-high' }, { allowedProfiles, claudeMax: false, now: AFTER_WINDOW }).profile, expectedFlow);
     }
   }
   assert.deepEqual(launches, ['pi-neon-high', 'pi-neon-high', 'pi-neon-xhigh']);

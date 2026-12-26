@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { detectStaffConflicts, isNearDuplicateText, isShallowRationale, isUngroundedEvidence, isVagueAcceptance, parseDesign, parseMeetingReply, parseSlip, parseVerdict } from '../src/flow/parse.mjs';
 import { loadFlowConfig, needsAdvisor, pickAdvisor, validateFlowConfig } from '../src/flow/config.mjs';
+const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
 import { parseRoster, pickStaff } from '../src/flow/staffing.mjs';
 import { advisorRepair, advisorTask, clipBytes, packageTask, staffPrompt, synthesizeDesign, verifyPrompt } from '../src/flow/prompts.mjs';
 
@@ -92,7 +93,7 @@ test('verdict: each kind carries what applying it needs', () => {
 });
 
 test('config: Astra and Neon advise, only eligible subscription profiles can implement', () => {
-  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, claudeMax: true });
+  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, claudeMax: true, now: AFTER_WINDOW });
   assert.deepEqual(config.advisorProfiles.map((item) => [item.profile, item.enabled]), [
     ['pi-gpt-6.3-astra-max', true], ['neon-xhigh', true],
   ]);
@@ -112,36 +113,36 @@ test('config: Astra and Neon advise, only eligible subscription profiles can imp
 });
 
 test('config: retired/R1/R2 routes and unexplained switches are refused; a broken override keeps the defaults', () => {
-  const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent', apiOverride: false })));
+  const base = JSON.parse(JSON.stringify(loadFlowConfig({ file: '/nonexistent', apiOverride: false, now: AFTER_WINDOW })));
   const raw = (over) => ({ ...base, advisorProfiles: base.advisorProfiles.map((item) => ({ ...item })), ...over });
   for (const profile of ['pi-gpt-6.3-astra-maxx', 'pi-gpt-6.3-astra-medium', 'pi-gpt-6.3-astra-low', 'swe-high', 'sol-high', 'astra-xhigh', 'gpt-6.2-sol-api-high', 'devin-neon-high', 'terra-fast', 'luna-high', 'deepseek-flash-high', 'deepseek-flash-max', 'pi-api-neon-high', 'pi-gemini-api-neon', 'pi-claude-api-opus', 'pi-astra-xhigh', 'pi-sol-high', 'pi-terra-low', 'pi-kimi-abliterated-high', 'pi-colab-llm', 'pi-refuseless', 'pi-opencode-go', 'other-uncensored']) {
-    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
-    assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] }), { apiOverride: false }), /advisorProfile_invalid/);
+    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: profile, allowedProfiles: [profile] } }), { apiOverride: false, now: AFTER_WINDOW }), /allowedProfiles_invalid/);
+    assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile, enabled: true }] }), { apiOverride: false, now: AFTER_WINDOW }), /advisorProfile_invalid/);
   }
   for (const profile of ['pi-deepinfra-deepseek-flash-high', 'pi-deepseek-flash-high', 'pi-muse-ember-1.1-free-high']) {
-    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: 'pi-gpt-6.3-astra-high', allowedProfiles: ['pi-gpt-6.3-astra-high', profile] } }), { apiOverride: false }), /allowedProfiles_invalid/);
+    assert.throws(() => validateFlowConfig(raw({ implementation: { defaultProfile: 'pi-gpt-6.3-astra-high', allowedProfiles: ['pi-gpt-6.3-astra-high', profile] } }), { apiOverride: false, now: AFTER_WINDOW }), /allowedProfiles_invalid/);
   }
-  assert.throws(() => validateFlowConfig(raw({ verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'deepseek-flash-high' } }), { apiOverride: false }), /verifier_fallbackRoute_invalid/);
-  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false }] }), { apiOverride: false }), /neon-high_reason_required/);
-  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'neon-high', enabled: false, reason: 'x' }] }), { apiOverride: false }), /none_enabled/);
-  assert.throws(() => validateFlowConfig(raw({ exhaustionFallback: 'swe-high' }), { apiOverride: false }), /unknown_config_key/);
-  assert.throws(() => validateFlowConfig(raw({ implementation: { ...base.implementation, exhaustionFallback: 'swe-high' } }), { apiOverride: false }), /unknown_implementation_key/);
+  assert.throws(() => validateFlowConfig(raw({ verifier: { profile: 'laa-monet', route: 'neon-high', fallbackRoute: 'deepseek-flash-high' } }), { apiOverride: false, now: AFTER_WINDOW }), /verifier_fallbackRoute_invalid/);
+  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'mythos-high', enabled: true }, { profile: 'neon-high', enabled: false }] }), { apiOverride: false, now: AFTER_WINDOW }), /neon-high_reason_required/);
+  assert.throws(() => validateFlowConfig(raw({ advisorProfiles: [{ profile: 'neon-high', enabled: false, reason: 'x' }] }), { apiOverride: false, now: AFTER_WINDOW }), /none_enabled/);
+  assert.throws(() => validateFlowConfig(raw({ exhaustionFallback: 'swe-high' }), { apiOverride: false, now: AFTER_WINDOW }), /unknown_config_key/);
+  assert.throws(() => validateFlowConfig(raw({ implementation: { ...base.implementation, exhaustionFallback: 'swe-high' } }), { apiOverride: false, now: AFTER_WINDOW }), /unknown_implementation_key/);
   const dir = mkdtempSync(join(tmpdir(), 'flow-config-'));
   try {
     const file = join(dir, 'requirement-flow.json');
     writeFileSync(file, JSON.stringify({ maxRework: 1, implementation: { allowedProfiles: ['neon-high'] } }));
-    const merged = loadFlowConfig({ file, apiOverride: false });
+    const merged = loadFlowConfig({ file, apiOverride: false, now: AFTER_WINDOW });
     assert.equal(merged.maxRework, 1);
     assert.equal(merged.implementation.defaultProfile, 'neon-high');
     assert.deepEqual(merged.implementation.allowedProfiles, ['neon-high']);
     assert.deepEqual(merged.problems, []);
     writeFileSync(file, JSON.stringify({ implementation: { defaultProfile: 'swe-max', allowedProfiles: ['swe-max'] } }));
-    const kept = loadFlowConfig({ file, apiOverride: false });
+    const kept = loadFlowConfig({ file, apiOverride: false, now: AFTER_WINDOW });
     assert.equal(kept.implementation.defaultProfile, 'neon-high');
     assert.match(kept.problems[0], /override_ignored/);
     // Switching the adviser to Neon after the contract is one edit.
     writeFileSync(file, JSON.stringify({ advisorProfiles: [{ profile: 'neon-high', enabled: true }, { profile: 'mythos-high', enabled: true }] }));
-    assert.equal(pickAdvisor(loadFlowConfig({ file, apiOverride: false })), 'neon-high');
+    assert.equal(pickAdvisor(loadFlowConfig({ file, apiOverride: false, now: AFTER_WINDOW })), 'neon-high');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -203,7 +204,7 @@ test('prompts: the confidential member gets the title only; briefs carry the han
   assert.ok(!cfo.includes('12,345'));
   assert.ok(cfo.includes('定額を見直す') && cfo.includes('ACCEPTANCE:'));
   assert.ok(staffPrompt({ member: { role: 'cto', name: 'Ada', lens: '実現性', titleOnly: false }, flow }).includes('12,345'));
-  const config = loadFlowConfig({ file: '/nonexistent', apiOverride: false, claudeMax: true });
+  const config = loadFlowConfig({ file: '/nonexistent', apiOverride: false, claudeMax: true, now: AFTER_WINDOW });
   const big = { ...flow, request: { ...flow.request, details: 'あ'.repeat(2700), ownerText: 'い'.repeat(2700) } };
   const advisor = advisorTask({ flow: big, config });
   assert.ok(Buffer.byteLength(advisor.prompt) <= 16_384);
@@ -278,7 +279,7 @@ test('staffSynthesis: parseDesign validates synthesis and long prompts (up to 12
   assert.equal(missingRole.ok, false);
   assert.equal(missingRole.error, 'staff_synthesis_missing_roles:cso');
 
-  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
+  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false, now: AFTER_WINDOW });
   const synth = synthesizeDesign({
     config: cfg,
     flow: {
@@ -375,7 +376,7 @@ test('opinion synthesis gate: conflicting staff, duplicates, hollow rationales, 
   })), { ...profiles, staffRoles: ['cio'], staff: ungroundedStaff, requireStaffSynthesis: true }).ok, true);
 
   // 5. advisorTask includes evidence & conflict banner; advisorRepair emits targeted hints; packageTask surfaces staff triage
-  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false });
+  const cfg = loadFlowConfig({ file: '/nonexistent', apiOverride: false, now: AFTER_WINDOW });
   const adv = advisorTask({
     config: cfg,
     flow: {
@@ -432,7 +433,7 @@ test('oversized Japanese contributions retain every returned role in the digest,
   const staff = roles.map(role => ({ role, state: 'done', position: role + long, evidence: long, risk: long }));
   staff.push({ role: 'cfo', state: 'failed' });
   const flow = { request: { title: '調査', details: long, ownerText: long + '。' }, size: 'L', risk: [], staff };
-  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false });
+  const config = loadFlowConfig({ file: '/nonexistent/requirement-flow.json', apiOverride: false, now: AFTER_WINDOW });
   const { prompt } = advisorTask({ flow, config });
   assert.ok(Buffer.byteLength(prompt) <= 15500);
   const example = JSON.parse(prompt.split('```json\n').at(-1).split('\n```')[0]);

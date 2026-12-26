@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BridgeError } from '../errors.mjs';
 import { isFixedWorkProfile, isStudioProduction, is3D, important3D } from './assignment.mjs';
-import { sameNeonTransport, validParentPreset } from './work-parents.mjs';
+import { astraParentWindow, sameNeonTransport, validParentPreset } from './work-parents.mjs';
 import {
   claudeMaxEnabled,
   claudeMaxEnabledFromFile,
@@ -151,11 +151,21 @@ export function gradeSession({ prompt, purpose, completion, scope, requirement, 
     ...((isStudioProduction(text) || (domain !== 'design' && domainSignals.design.test(text))) ? { studio: true } : {}) };
 }
 
-export function planRoute({ tier, domain, threeD = false, important3D: important = false, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile } = {}) {
+export function planRoute({ tier, domain, threeD = false, important3D: important = false, studio = false }, { isChild = false, parentProvider, role, claudeMax, registry, modelsFile, now } = {}) {
   const baseline = ({ trading: 'architecture', review: 'implementation', orchestration: 'japanese', writing: 'japanese', chore: 'japanese' })[domain] ?? domain;
   const cell = routes[baseline]?.[TIERS.indexOf(tier)];
   if (!cell) throw new TypeError('invalid auto-route grade');
   const resolved = resolveRegistryAndSwitch({ claudeMax, registry, modelsFile });
+  const nowMs = now ?? Date.now();
+  const astraWindow = astraParentWindow(resolved.registry, nowMs);
+  const claudePreserved = astraWindow?.claudePreserved === true;
+  const windowParent = (key, fallback) => {
+    const allowed = astraWindow?.allowedParents ?? [];
+    const wanted = astraWindow?.[key] ?? fallback;
+    if (allowed.includes(wanted)) return wanted;
+    if (allowed.includes(fallback)) return fallback;
+    return allowed[0] ?? null;
+  };
   const seats = seatsFor(resolved);
   const hardTask = TIERS.indexOf(tier) >= 3;
   const nativeGoogleOrPi = ['pi', 'antigravity', 'laa-agy', 'pi-google', 'laa-pi'].includes(parentProvider);
@@ -167,7 +177,7 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     : dsRoute.primary === 'pi-fireworks' ? 'pi-fireworks' : 'pi-deepinfra';
   const dsPrimaryProfiles = dsRoute.profiles?.[dsPrimary] ?? {};
   const santaCutoffMs = Date.parse(dsRoute.santaHardCutoffUtc ?? '2026-12-27T14:45:00Z');
-  const santaOpen = !Number.isFinite(santaCutoffMs) || Date.now() < santaCutoffMs;
+  const santaOpen = !Number.isFinite(santaCutoffMs) || nowMs < santaCutoffMs;
   const pickDs = (effort) => {
     const maxForbidden = resolved.registry?.dispatch?.effortRules?.maxForbidden === true;
     const nativeEffort = (!maxForbidden && effort === 'max') ? 'max' : effort === 'medium' ? 'medium' : 'high';
@@ -202,6 +212,14 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
       if (tier === 'S' || hardTask) return { hold: tier === 'S' ? 'routine_code_only' : 'routine_parent_review', worker: null, advisor: null };
       return { profile: 'neon-high', fallback: null, worker: null, advisor: null };
     }
+    if (astraWindow) {
+      const trading = domain === 'trading';
+      const design = domain === 'design' || studio || threeD;
+      const profile = trading ? windowParent('parentTrading', ASTRA_XHIGH)
+        : design ? windowParent('parentDesign', ASTRA_XHIGH)
+        : windowParent('parentDefault', ASTRA);
+      return { profile, fallback: null, worker: pickDs('high'), advisor: null };
+    }
     const elevated = critical || hardTask || important;
     const profile = elevated ? 'neon-xhigh' : 'neon-high';
     const preset = elevated ? 'preset-neon-astra-helium' : tier === 'S' ? 'preset-helium-ds1214' : 'preset-neon-ds1214';
@@ -209,6 +227,13 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     return { profile, fallback: null, worker: pickDs('high'),
       advisor: elevated && hasAstra(resolved.registry, ASTRA_XHIGH) ? ASTRA_XHIGH : null,
       ...(validParentPreset(spec) ? { preset } : {}) };
+  }
+  if (astraWindow) {
+    const designReview = isReviewRole && (domain === 'design' || studio || threeD);
+    if ((isChild && visual) || designReview) {
+      const profile = windowParent(designReview ? 'designReview' : 'designSpecialist', ASTRA_XHIGH);
+      if (profile) return { profile, fallback: null, worker: null, advisor: null };
+    }
   }
   if (visual && !maxWork && (astraActive || studio || threeD)) return { hold: 'studio_route_unavailable' };
   if (maxWork && domain !== 'routine' && visual) {
@@ -219,14 +244,14 @@ export function planRoute({ tier, domain, threeD = false, important3D: important
     const profile = special ? `opus-56-${effort}` : `opus-${effort}`;
     // Child eligibility must not depend on a removed parent preset.
     const seat = resolved.registry.profiles?.[profile];
-    if (!isStandingProfile(profile, resolved) || seat?.harness !== 'claude' || seat.manual
+    if (!isStandingProfile(profile, { ...resolved, now: nowMs }) || seat?.harness !== 'claude' || seat.manual
       || seat.model !== 'claude-opus-5-6' || seat.effort !== effort || seat.pool !== 'claude-ultra') return { hold };
     return { profile, fallback: null, worker: null, advisor: null };
   }
-  if (gateRole && astraActive) {
+  if (gateRole && (astraActive || astraWindow)) {
     // Owner 2026-12-24: Veritas review/RSI is strictly Astra High across all tiers; Adviser/critical_implementation allow XHigh.
     const profile = isReviewRole ? ASTRA : (hard || advising || role === 'critical_implementation' ? ASTRA_XHIGH : ASTRA);
-    if (!hasAstra(resolved.registry, profile)) return { hold: 'advisor_route_unavailable' };
+    if (!hasAstra(resolved.registry, profile) && !(astraWindow && astraWindow.allowedParents.includes(profile))) return { hold: 'advisor_route_unavailable' };
     return { profile, fallback: null, worker: null, advisor: null };
   }
   if (isChild) {
@@ -366,8 +391,20 @@ export function isConfidentialSession({ body = {}, prompt = '', purpose = '', sc
 export function isStandingProfile(id, opts = {}) {
   if (typeof id !== 'string') return false;
   const { claudeMax, registry } = resolveRegistryAndSwitch(opts);
+  const astraWindow = astraParentWindow(registry, opts.now);
+  if (astraWindow && astraWindow.claudePreserved === true) {
+    if (isClaudeSubscriptionProfile(id, registry) || /^(?:opus|sonnet|mythos)-/i.test(id)) return false;
+    if (astraWindow.allowedParents.includes(id)) {
+      const seat = registry?.profiles?.[id];
+      if (seat) return registry?.pools?.['chatgpt-sub']?.status === 'active' && seat.pool === 'chatgpt-sub'
+        && seat.harness === 'pi' && seat.model === 'gpt-6.3-astra'
+        && ['high', 'xhigh'].includes(seat.effort) && seat.effort !== 'max' && !seat.manual;
+      return hasAstra(registry, id);
+    }
+  }
   if ([ASTRA, ASTRA_XHIGH].includes(id)) return hasAstra(registry, id);
   if (id === 'opus-max' || id === 'opus-56-max') return false;
+  if (registry?.profiles?.[id]?.effort === 'max') return false;
   if (claudeMax && hasClaudeWorkers(registry) && id === 'opus-56-xhigh') {
     const seat = registry.profiles?.[id];
     return seat?.harness === 'claude' && seat.model === 'claude-opus-5-6'

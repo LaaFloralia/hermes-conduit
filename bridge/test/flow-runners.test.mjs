@@ -3,7 +3,7 @@
 // Only the delegation adapter, the conversation log and the staff one-shot are stubs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDecisionStore } from '../src/decisions/store.mjs';
@@ -53,6 +53,13 @@ function delegation() {
 test('staff one-shot, session start with the brief, reply read-back, rework message and the verdict, through the real session service', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'flow-runners-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const liveModels = JSON.parse(readFileSync('/Users/laa/hq/harness/models.json', 'utf8'));
+  if (liveModels.dispatch?.astraParentWindow) liveModels.dispatch.astraParentWindow.enabled = false;
+  const modelsFile = join(dir, 'models.json');
+  writeFileSync(modelsFile, JSON.stringify(liveModels));
+  const prevModels = process.env.LAA_BRIDGE_MODELS_FILE;
+  process.env.LAA_BRIDGE_MODELS_FILE = modelsFile;
+  t.after(() => { if (prevModels === undefined) delete process.env.LAA_BRIDGE_MODELS_FILE; else process.env.LAA_BRIDGE_MODELS_FILE = prevModels; });
   const now = () => Date.now();
   writeFileSync(join(dir, 'roster.yaml'), 'roles:\n  - id: cto\n    name: Ada\n    company: { seat: member, work: [implementation], lens: "実現性" }\n  - id: cpo\n    name: Kepler\n    company: { seat: member, work: [normal_parent], lens: "順番" }\n');
   writeFileSync(join(dir, 'flow.json'), JSON.stringify({ retryMs: 0, staff: { rosterFile: join(dir, 'roster.yaml'), hermesBin: process.execPath } }));

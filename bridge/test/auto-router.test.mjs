@@ -7,6 +7,7 @@ import { TIERS, planRoute as resolvePlan, gradeSession, raiseGrade, admitRoute, 
 // The Google-only matrix must still work when Astra is not contracted.
 // The mixed subscription matrix is exercised by astra-dots.test.mjs.
 const googleOnly = { availability: { claudeMax: { enabled: false } }, pools: {} };
+const AFTER_WINDOW = Date.parse('2026-12-26T15:00:00Z');
 const planRoute = (grade, options = {}) => resolvePlan(grade, { registry: googleOnly, ...options });
 import { checkQuotaGate, quotaBlockedError } from '../src/sessions/quota-gate.mjs';
 import { createSessionService } from '../src/sessions/service.mjs';
@@ -434,6 +435,7 @@ test('Astra is not a manual or flow parent; advisor keeps Astra XHigh', async t 
     homeCwd: dir,
     sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
     choices: () => ({ profiles, switchProfiles: profiles }),
+    now: () => AFTER_WINDOW,
     quotaGate: async (req) => {
       gateSeen.push(req);
       if (req.profile === 'neon-xhigh') {

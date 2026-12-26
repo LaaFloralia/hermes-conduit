@@ -8,7 +8,7 @@
 import { DESIGN_SCHEMA, detectStaffConflicts, isNearDuplicateText, isUngroundedEvidence, isVagueAcceptance } from './parse.mjs';
 import { formatKnownFailures } from './failure-index.mjs';
 import { formatMultiStageGuidance } from './verify-stages.mjs';
-import { FLOW_PARENTS, XHIGH_REASONS } from './routing.mjs';
+import { activeFlowParents, XHIGH_REASONS } from './routing.mjs';
 import { claudeMaxEnabledFromFile } from '../sessions/options.mjs';
 
 const clip = (value, chars) => { const all = [...String(value ?? '')]; return all.length > chars ? `${all.slice(0, chars - 1).join('')}…` : all.join(''); };
@@ -101,12 +101,17 @@ const designExample = (profiles, roles) => JSON.stringify({
 }, null, 1);
 
 function buildAdvisorProfileRuleLine(profiles) {
+  if (profiles.includes('pi-gpt-6.3-astra-high')) {
+    const elevated = profiles.includes('pi-gpt-6.3-astra-xhigh') ? ' Use pi-gpt-6.3-astra-xhigh for trading, design/Studio/3D, large work, hard optimization or explicit XHigh requests.' : '';
+    return `- "profile" is one of: ${profiles.join(', ')}. Default pi-gpt-6.3-astra-high for normal work.${elevated} Keep Carbon/Neon only for explicit important or pinned owners. Wait for quota recovery; never substitute another parent or API route. Leave delegation entirely to each parent.`;
+  }
   const elevated = profiles.includes('neon-xhigh') ? ' Use neon-xhigh for large work, hard optimization or explicit XHigh requests.' : '';
   return `- "profile" is one of: ${profiles.join(', ')}. Default neon-high for small and standard work, including design.${elevated} Wait for Google quota recovery; never substitute another parent or API route. Leave delegation entirely to each parent.`;
 }
 
 function buildPackagePromptStyleLine(profiles) {
-  return `- Package "prompt" by seat (owner 2026-12-09): for ${profiles.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are Neon's. Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
+  const owner = profiles.includes('pi-gpt-6.3-astra-high') ? "the parent's" : "Neon's";
+  return `- Package "prompt" by seat (owner 2026-12-09): for ${profiles.join(' / ')} state the goal, owned scope, hard limits (safety, billing and laa-quota-gate, trading, secrets) and the observable completion and checks only; no step-by-step recipe or wording, the concrete design and steps are ${owner}. Every seat keeps its owned files, acceptance checks and the hand-off slip.`;
 }
 
 // Unhobbling (2026-12-10): frontier high-effort models receive goals, reasons, hard boundaries,
@@ -119,7 +124,7 @@ function buildUnhobblingRuleLine(profiles) {
 
 export function advisorTask({ flow, config }) {
   const { request, size, risk } = flow;
-  const profiles = FLOW_PARENTS.filter(id => id === 'neon-high' || config.implementation.allowedProfiles.includes(id));
+  const profiles = activeFlowParents({ registry: config?.registry, now: config?.now }).filter(id => id === 'neon-high' || config.implementation.allowedProfiles.includes(id));
   const withOwnerText = Boolean(request.ownerText && request.ownerText !== request.details);
   const build = (parts) => [
     'You are the design adviser for one owner requirement. Produce the design that implementation sessions will be dispatched from. Read what you need (repositories, project rules, existing code) before deciding; do not implement, do not dispatch, do not edit files.',
@@ -204,6 +209,8 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
   const claudeMaxActive = typeof claudeMax === 'boolean'
     ? claudeMax
     : (typeof config?.claudeMax === 'boolean' ? config.claudeMax : claudeMaxEnabledFromFile());
+  const astraActive = activeFlowParents({ registry: config?.registry, now: config?.now }).includes('pi-gpt-6.3-astra-high')
+    && (config?.implementation?.allowedProfiles ?? []).includes('pi-gpt-6.3-astra-high');
   const acceptance = (requirement?.acceptance ?? []).map((item) => `- ${item.id}: ${item.text}${item.check ? ` — check: ${item.check}` : ''}`).join('\n');
   const answered = decisions.filter((item) => item.answer).map((item) => `- ${item.title}: ${item.answer}`).join('\n');
   const knownBlock = formatKnownFailures(knownFailures);
@@ -236,7 +243,9 @@ export function packageTask({ pkg, design, requirement, decisions = [], knownFai
     claudeMaxActive
       ? '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (enforce Rule G and active concurrency caps; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.'
       : '- Resolve child seats via `hq/harness/models.py --resolve <role>` and verify live headroom with `laa-quota-gate` before spawning (standing Antigravity / allowed pool seats only; never spawn forbidden parent seats or retired providers). Read back provider, model, and effort of every start.',
-    '- Keep the assigned Neon parent. If Google quota runs out, wait for recovery without switching seats or using an API override.',
+    astraActive
+      ? '- Keep the assigned parent (Astra or Neon). If quota runs out, wait for recovery without switching seats or using an API override.'
+      : '- Keep the assigned Neon parent. If Google quota runs out, wait for recovery without switching seats or using an API override.',
     '',
     'RETURN FORMAT — end your last message with the Work PROTOCOL Handoff Slip (RESULT / REQUEST / CHANGED / VERIFIED / RESIDUAL / NEEDS_OWNER / MEMORY, plus optional ARTIFACTS / FRICTION). RESULT is your claim; Monet/Reviewer verifies CHANGED and VERIFIED against the real thing.',
   ].filter((line) => line !== null).join('\n');
