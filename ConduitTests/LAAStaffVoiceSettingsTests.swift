@@ -154,6 +154,20 @@ final class LAAStaffVoiceSettingsTests: XCTestCase {
         appState.laaStaffCallPlan = nil
         appState.laaStaffCallPlan = plan
         XCTAssertEqual(appState.gptLiveCallVoice, "maple", "The next call picks up the new shared selection")
+
+        var stale = appState.loadVoiceProfilePreferences(profile: appState.activeProfile)
+        stale.gptLiveBilling = .api
+        stale.gptLiveAPIHermesCalls = true
+        appState.saveVoiceProfilePreferences(stale, profile: appState.activeProfile)
+        XCTAssertEqual(appState.gptLiveCallBilling, .subscription, "A stale API preference never authorizes LAA billing")
+
+        guard let legacyPlan = LAAEmployeeCallPlan.make(profile: "laa-cto", engine: .gptLive, savedVoice: nil) else {
+            return XCTFail("Expected a legacy GPT Live plan")
+        }
+        XCTAssertFalse(legacyPlan.usesGPTSubscription)
+        appState.laaStaffCallPlan = legacyPlan
+        XCTAssertEqual(appState.gptLiveCallBilling, .subscription, "LAA billing is subscription even without the subscription flag")
+        XCTAssertEqual(appState.gptLiveCallVoice, "maple", "LAA voice is shared even without the subscription flag")
     }
 }
 
