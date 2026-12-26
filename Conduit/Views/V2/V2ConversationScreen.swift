@@ -104,14 +104,14 @@ struct V2ConversationScreen: View {
 #endif
         } else {
             ChatView(ownsConversationBackground: false)
-#if LAA_BUILD
-                // Confine the transcript to its measured viewport, not the
-                // navigation or recovery row above it. Clipping alone does not
-                // constrain the hit region of a scrolled message's controls.
-                .contentShape(Rectangle())
-                .clipped()
-#endif
                 .environment(\.v2ComposerRests, true)
+#if LAA_BUILD
+                .v2ChatHeader {
+                    LAAEmployeeConversationHeader(screenWidth: screenWidth, menu: AnyView(conversationMenu))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, needsHeaderGap ? LAASpace.s8 : 0)
+                }
+#endif
         }
     }
 
@@ -152,7 +152,9 @@ struct V2ConversationScreen: View {
         .onChange(of: appState.activeSessionId) { _, _ in
             sidePanelIDs = appState.activeChatArtifactSessionIDs
         }
+#if !LAA_BUILD
         .modifier(V2FadingBarBackdrop())
+#endif
         .onPreferenceChange(V2ComposerExpandedKey.self) { expanded in
             composerExpanded = expanded
         }
@@ -198,16 +200,9 @@ struct V2ConversationScreen: View {
     }
 
 #if LAA_BUILD
-    private var separatesEmployeeHeader: Bool {
-        // A scrolling safeAreaBar can put live transcript rows in front of
-        // Retry. Give recovery and the resumed activity a measured row instead.
+    private var needsHeaderGap: Bool {
         !appState.isConnected || appState.isBusy
             || LAAConversationHeaderLayout.separateRow(compact: dynamicTypeSize.isAccessibilitySize, desktop: laaDesktop)
-    }
-
-    private var employeeHeader: some View {
-        LAAEmployeeConversationHeader(screenWidth: screenWidth, menu: AnyView(conversationMenu))
-            .fixedSize(horizontal: false, vertical: true)
     }
 #endif
 
@@ -216,26 +211,7 @@ struct V2ConversationScreen: View {
             // A Bot Chat glows in its bot's color, as its working line does;
             // a group room keeps the profile in use.
             V2Backdrop(glowProfile: appState.activeRoomSurface == nil ? appState.conversationIdentityProfile : nil)
-            VStack(spacing: 0) {
-#if LAA_BUILD
-                if separatesEmployeeHeader, appState.activeRoomSurface == nil {
-                    employeeHeader
-                        .padding(.bottom, LAASpace.s8)
-                        .layoutPriority(1)
-                        .zIndex(1)
-                }
-#endif
-                conversation
-            }
-#if LAA_BUILD
-                // Otherwise the heading is a bar over the transcript, which
-                // rests below it and scrolls beneath it (owner, 2026-11-13).
-                .v2EdgeBar(.top) {
-                    if !separatesEmployeeHeader, appState.activeRoomSurface == nil {
-                        employeeHeader
-                    }
-                }
-#endif
+            conversation
                 .overlay(alignment: .bottomTrailing) {
 #if !LAA_BUILD
                     if appState.activeRoomSurface == nil {
@@ -260,7 +236,7 @@ struct V2ConversationScreen: View {
                 .readableChatColumn()
 #if LAA_BUILD
                 // Keep the photo continuous behind the navigation bar, the
-                // employee header and the clipped transcript. GroupChatView
+                // employee header and the scrolling transcript. GroupChatView
                 // already owns its own full-height canvas and room key.
                 .laaConversationBackground(enabled: appState.activeRoomSurface == nil)
 #endif
@@ -578,6 +554,70 @@ struct ChatSidePanel: View {
         .background(Color(.systemGroupedBackground).ignoresSafeArea())
     }
 }
+
+#if LAA_BUILD
+extension View {
+    /// Reserve the measured header in the scroll view's safe area, not as a
+    /// sibling that shortens its drawing surface. Only interaction stops at
+    /// the inset: the rows can still render under the title and Retry.
+    func v2ChatHeader<Header: View>(@ViewBuilder header: () -> Header) -> some View {
+        contentShape(.interaction, Rectangle())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                header()
+                    .background { V2ChatHeaderBlur() }
+                    .zIndex(1)
+            }
+    }
+}
+
+/// A clear edge at both ends keeps the wallpaper visible above the
+/// title, with no solid material fallback when transparency is reduced.
+private struct V2ChatHeaderBlur: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.laaForceReduceTransparency) private var forceReduceTransparency
+
+    var body: some View {
+        if !reduceTransparency && !forceReduceTransparency {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask {
+                    LinearGradient(colors: [.clear, .black.opacity(0.65), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// Fade only the scrolling surface, never the wallpaper or the controls.
+/// The safe-area inset tracks the real header, including larger text,
+/// room titles and reconnect status. The native edge can tint the photo.
+struct V2ChatTranscriptEdge: ViewModifier {
+    @ViewBuilder private func scrolling(_ content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
+        }
+    }
+
+    func body(content: Content) -> some View {
+        scrolling(content)
+            .contentShape(.interaction, Rectangle())
+            .mask {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black.opacity(0.24), .black],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: proxy.safeAreaInsets.top)
+                        Color.black
+                    }
+                    .ignoresSafeArea(.container, edges: .top)
+                }
+            }
+    }
+}
+#endif
 
 /// Before iOS 26, a fading material behind the navigation bar, so the
 /// transcript fades out under the header instead of ending at a line.
