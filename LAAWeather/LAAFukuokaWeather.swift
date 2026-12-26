@@ -382,7 +382,9 @@ enum LAAFukuokaWeatherRefresher {
             )
             let temperature = current.temperature.converted(to: .celsius).value
             let apparentTemperature = current.apparentTemperature.converted(to: .celsius).value
-            let hours = hourlyForecast.map { hour in
+            // Keep the shared widget cache small while retaining the full
+            // Fukuoka day on either side of a midnight refresh.
+            let hours = hourlyForecast.prefix(48).map { hour in
                 LAAFukuokaWeather.Hour(
                     date: hour.date,
                     symbolName: hour.symbolName,
@@ -391,7 +393,7 @@ enum LAAFukuokaWeatherRefresher {
                     precipitationChance: hour.precipitationChance
                 )
             }
-            let days = dailyForecast.map { day in
+            let days = dailyForecast.prefix(8).map { day in
                 LAAFukuokaWeather.Day(
                     date: day.date,
                     symbolName: day.symbolName,

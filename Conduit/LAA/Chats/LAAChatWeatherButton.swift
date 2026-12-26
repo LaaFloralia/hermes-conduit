@@ -123,8 +123,8 @@ struct LAAFukuokaWeatherSheet: View {
     #if DEBUG
     private var snapshotDate: Date?
 
-    init(snapshotAt date: Date) {
-        self.init(reading: LAAWeatherDebugFixture.sample(at: date), store: .init(directory: nil))
+    init(snapshotAt date: Date, store: LAAFukuokaWeatherStore) {
+        self.init(reading: LAAWeatherDebugFixture.sample(at: date), store: store)
         snapshotDate = date
     }
     #endif
@@ -165,7 +165,7 @@ struct LAAFukuokaWeatherSheet: View {
                         }
                     } else if loaded {
                         ContentUnavailableView {
-                            Label("天気を取得できません", systemImage: "cloud")
+                            Label("天気の更新は接続後に", systemImage: "cloud")
                         } actions: {
                             Button("再試行") { Task { await load(force: true) } }
                         }
@@ -187,28 +187,35 @@ struct LAAFukuokaWeatherSheet: View {
     }
 
     private var source: some View {
-            VStack(spacing: LAASpace.s4) {
-                Link(destination: attribution?.legalPageURL ?? store.attributionLegalURL()) {
-                    Group {
-                        if let mark = selectedMark, let image = UIImage(data: mark) {
-                            Image(uiImage: image).resizable().scaledToFit().frame(height: 18)
-                        } else {
-                            Text(verbatim: attribution?.serviceName ?? "Apple Weather")
-                                .font(.footnote).underline().foregroundStyle(palette.accent)
-                        }
+        VStack(spacing: LAASpace.s4) {
+            Link(destination: attribution?.legalPageURL ?? store.attributionLegalURL()) {
+                HStack(spacing: LAASpace.s12) {
+                    if let mark = selectedMark, let image = UIImage(data: mark) {
+                        Image(uiImage: image).resizable().scaledToFit().frame(height: 18)
+                            .accessibilityIdentifier("laa.weather.mark")
+                    } else {
+                        Text(verbatim: attribution?.serviceName ?? "Apple Weather")
                     }
-                    .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit)
-                    .contentShape(Rectangle())
+                    Text(verbatim: "データ提供元").underline()
                 }
-                .accessibilityLabel(Text(verbatim: "\(attribution?.serviceName ?? "Apple Weather")の出典"))
-                .accessibilityIdentifier("laa.weather.attribution")
-                Text(verbatim: attribution?.legalAttributionText ?? "Weather data provided by Apple Weather.")
-                    .laaTextStyle(.note)
-                    .foregroundStyle(palette.textMuted)
-                    .multilineTextAlignment(.center)
+                .foregroundStyle(palette.accent).font(.footnote)
+                .frame(minHeight: LAAButtonMetrics.chromeSurfaceHit)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity)
-            .padding(.bottom, LAASpace.s12)
+            .accessibilityLabel(Text(verbatim: "\(attribution?.serviceName ?? "Apple Weather")の出典"))
+            .accessibilityIdentifier("laa.weather.attribution")
+            if let text = attribution?.legalAttributionText, !text.isEmpty {
+                DisclosureGroup {
+                    Text(verbatim: text).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    Text(verbatim: "気象データの利用表記")
+                }
+                .font(.footnote).foregroundStyle(palette.textMuted).tint(palette.accent)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, LAASpace.s12)
     }
 
     @MainActor private func load(force: Bool) async {

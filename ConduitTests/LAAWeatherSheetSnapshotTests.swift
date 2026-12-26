@@ -11,10 +11,14 @@ final class LAAWeatherSheetSnapshotTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first(where: \.isKeyWindow)
         defer { previous?.makeKeyAndVisible() }
+        // An optional public WeatherKit attribution fixture only. Never use
+        // the app group's actual weather, mutate preferences or start a fetch.
+        let url = Bundle(for: Self.self).url(forResource: "fukuoka-weather-attribution-v1", withExtension: "json")
+        let store = LAAFukuokaWeatherStore(directory: url?.deletingLastPathComponent())
         XCTAssertEqual(LAAThemeSets.all.count, 5)
         for theme in LAAThemeSets.all {
             for dark in [false, true] {
-                let view = LAAFukuokaWeatherSheet(snapshotAt: date)
+                let view = LAAFukuokaWeatherSheet(snapshotAt: date, store: store)
                     .environment(\.locale, Locale(identifier: "ja_JP"))
                     .environment(\.horizontalSizeClass, .compact)
                     .environment(\.laaPalette, LAAPalette(theme: theme, dark: dark))

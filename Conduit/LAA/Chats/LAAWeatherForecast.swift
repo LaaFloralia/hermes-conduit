@@ -27,7 +27,7 @@ struct LAAWeatherForecast: View {
                 week(days)
             }
             if hours.isEmpty || days.count < 7 {
-                Text(verbatim: "予報の一部を取得できませんでした。下に引くと更新できます。")
+                Text(verbatim: "下に引いて予報を更新")
                     .font(.footnote).foregroundStyle(palette.textMuted)
             }
         }
@@ -94,7 +94,7 @@ struct LAAWeatherForecast: View {
                     HStack(spacing: LAASpace.s4) {
                         ForEach(hours, id: \.date) { hour in
                             let number = calendar.component(.hour, from: hour.date)
-                            let label = number == present ? "現在" : "\(number)時"
+                            let label = "\(number)時"
                             VStack(spacing: LAASpace.s8) {
                                 Text(verbatim: label).font(.caption.weight(.medium))
                                     .foregroundStyle(number == present ? palette.accent : palette.textMuted)
@@ -102,7 +102,12 @@ struct LAAWeatherForecast: View {
                                 Text(verbatim: degrees(hour.temperatureCelsius)).font(.body.weight(.medium))
                                 Text(verbatim: chance(hour.precipitationChance)).font(.caption).foregroundStyle(palette.accent)
                             }
-                            .monospacedDigit().frame(minWidth: hourWidth)
+                            .monospacedDigit()
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                let gap = CGFloat(LAASpace.s4)
+                                let count = max(1, ((length + gap) / (hourWidth + gap)).rounded(.down))
+                                return (length + gap) / count - gap
+                            }
                             .padding(.vertical, LAASpace.s8)
                             .background(number == present ? palette.wash : .clear, in: RoundedRectangle(cornerRadius: LAARadius.small))
                             .accessibilityElement(children: .ignore)
@@ -110,7 +115,9 @@ struct LAAWeatherForecast: View {
                             .id(hour.date)
                         }
                     }
+                    .scrollTargetLayout()
                 }
+                .scrollTargetBehavior(.viewAligned)
                 .accessibilityIdentifier("laa.weather.hourly")
                 .onChange(of: start?.date, initial: true) { _, date in
                     if let date { proxy.scrollTo(date, anchor: .leading) }
