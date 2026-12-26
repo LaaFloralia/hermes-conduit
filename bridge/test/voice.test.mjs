@@ -148,10 +148,10 @@ test('Colab reaches the worker only for explicitly public summaries', async (t) 
   assert.deepEqual(seen.map(({ model, publicSummary }) => [model, publicSummary]), [['cf-gemma-4-26b-a4b', undefined], [model, true]]);
 });
 
-test('Gemma on Workers AI and Flash-Lite on the Gemini API are accepted on polish and summarize', async (t) => {
+test('Claude Sonnet 5.6, Gemma on Workers AI and Flash-Lite on the Gemini API are accepted on polish and summarize', async (t) => {
   const { api, token } = await bridge(t, { worker: stubWorker() });
   for (const kind of ['polish', 'summarize']) {
-    for (const model of ['cf-gemma-4-26b-a4b', 'gemini-3.5-flash-lite']) {
+    for (const model of ['claude-sonnet-5-6', 'cf-gemma-4-26b-a4b', 'gemini-3.5-flash-lite']) {
       const res = await api.request(`/v1/voice/${kind}`, { method: 'POST', token, body: { text: 'sample', model } });
       assert.equal(res.status, 200, `${kind}:${model}`);
       assert.equal(res.body.data.model, model);
@@ -1464,6 +1464,21 @@ test('hiragana staff names and DeepInfra are corrected from the voice dictionary
     correctWithVoiceDictionary('もねっと、えいだ、もーがん、たろす、ふぇるみ、あいりす、うぇりたす、あーがす、しゃのん、ふろーら、けぷらー、そろん、でぃーぷいんふら', dataDir),
     'Monet、Ada、Morgan、Talos、Fermi、Iris、Veritas、Argus、Shannon、Flora、Kepler、Solon、DeepInfra',
   );
+  // Blocked high-collision Japanese particles/short-kana must never turn 〜もね into Monet.
+  const pollutedDir = markerDir(t);
+  const now = new Date().toISOString();
+  writeFileSync(join(pollutedDir, 'dictionary.json'), JSON.stringify({
+    terms: [
+      { id: 'monet-polluted', text: 'Monet', misheard: ['モネット', 'もね', 'もねい', 'もねと', 'もねー', 'モネ'], origin: 'manual', added: now, updatedAt: now },
+      { id: 'ada-polluted', text: 'Ada', misheard: ['エイダ', 'あだ'], origin: 'manual', added: now, updatedAt: now },
+      { id: 'pi-polluted', text: 'Pi', misheard: ['パイ'], origin: 'manual', added: now, updatedAt: now },
+    ],
+    tombstones: [],
+    syncVersion: 1,
+  }));
+  const particleLine = '情報とかもね、さっきもね、資金もね、線もね、速度的にもね、これもね、あだ名とパイソン';
+  assert.equal(correctWithVoiceDictionary(particleLine, pollutedDir), particleLine);
+  assert.equal(correctWithVoiceDictionary('モネットとエイダ', pollutedDir), 'MonetとAda');
 });
 
 test('dictionary routes use only the voice polish scope and return empty state', async (t) => {

@@ -26,8 +26,9 @@ import {
 } from '../voice/worker.mjs';
 
 const STANDARD_TIDY_MODEL = 'gemini-3.5-flash-lite';
+const CLAUDE_TIDY_MODEL = 'claude-sonnet-5-6';
 const ZDR_TIDY_MODEL = 'cf-gemma-4-26b-a4b';
-const TIDY_MODELS = new Set([STANDARD_TIDY_MODEL, ZDR_TIDY_MODEL]);
+const TIDY_MODELS = new Set([STANDARD_TIDY_MODEL, CLAUDE_TIDY_MODEL, ZDR_TIDY_MODEL]);
 const SUMMARY_MAX_CHARS = 2000;
 const TRANSCRIBE_MODEL = 'haas-ja-v1.5-q8_0';
 const COLAB_SUMMARY_MODEL = 'colab-gemma-4-26b-a4b';
@@ -387,6 +388,14 @@ function boundedPattern(literal) {
 
 const voiceCorrectionCache = new Map();
 
+// High-collision Japanese particles / short kana / ambiguous homophones must never
+// trigger unbounded CJK substring replacement (mirrors SaidDoneCore.Lexicon).
+const BLOCKED_DETERMINISTIC_MISHEARINGS = new Set([
+  'もね', 'もねい', 'もねと', 'もねー', 'モネ', 'モネイ', 'モネト', 'モネー',
+  'あだ', 'パイ', 'ぱい', 'オイラ', 'おいら', 'ai',
+  '優先時', '郵政時', 'カンパニー', 'ディーショ', '草生え', '甲羅を', 'コラボ', 'こらぼ',
+]);
+
 /**
  * Deterministic single-pass mishearing correction matching SaidDoneCore's
  * Lexicon.correct(): manual terms' `misheard` entries are replaced longest-first
@@ -411,7 +420,7 @@ export function correctWithVoiceDictionary(text, dataDir) {
       if (!clean || clean.origin !== 'manual' || !clean.misheard.length) continue;
       for (const variant of clean.misheard) {
         const key = variant.toLowerCase();
-        if (seen.has(key)) continue;
+        if (BLOCKED_DETERMINISTIC_MISHEARINGS.has(key) || seen.has(key)) continue;
         seen.add(key);
         rules.push({ from: variant, to: clean.text });
       }
