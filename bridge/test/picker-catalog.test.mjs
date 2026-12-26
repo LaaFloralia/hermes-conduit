@@ -434,7 +434,7 @@ test('unified 5-group picker exposes billing labels, both DeepSeek seats, Pi API
   assert.ok(piRows.filter(m => m.provider !== 'claude').every((m) => m.metered === true && m.manual === true && m.label.endsWith(' (API)')));
   const agy3p = options.models.filter((m) => m.harnessId === 'antigravity' && !m.model.startsWith('gemini-'));
   assert.deepEqual(agy3p.map((m) => [m.model, m.efforts, m.manual, m.metered, m.surfaces, m.billing]), [
-    ['claude-opus-5-5', ['medium', 'high'], undefined, undefined, ['session'], undefined],
+    ['claude-opus-5-5', ['medium', 'high'], true, undefined, ['session'], undefined],
     ['claude-sonnet-5-5', ['medium'], true, undefined, ['session'], undefined],
     ['gpt-oss-120b-medium', ['medium'], true, undefined, ['session'], undefined],
   ]);
