@@ -16,12 +16,13 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         captureReconnect(app, name)
     }
 
-    // Full-bleed artwork for the 390pt glass series, including reconnect.
-    // Header and underlap stress tests still request the dense checker explicitly.
+    // Use the full-bleed daylight portrait for light glass. Keep the original
+    // dense checker behind dark glass for direct comparison with prior runs.
+    // Explicit stress exposures and paper always win.
     private func launchChatFixture(
         fixture: String,
         kind: String = "photo",
-        photo: String? = "busy-portrait",
+        photo: String? = nil,
         bubble: String = "glass",
         dark: Bool = false,
         screen: CGSize = CGSize(width: 390, height: 844),
@@ -41,8 +42,8 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
         ]
-        if let photo {
-            args += ["-LAA_CAPTURE_PHOTO", photo]
+        if kind == "photo" {
+            args += ["-LAA_CAPTURE_PHOTO", photo ?? (dark ? "busy" : "busy-portrait")]
         }
         if dark {
             args.append("-LAA_V2_DARK")
