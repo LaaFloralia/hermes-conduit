@@ -1438,6 +1438,52 @@ final class AppStateForegroundLifecycleTests: XCTestCase {
     /// invisible to the liveness probe (the runtime is idle). One bounded
     /// persisted-tail read must merge the missed rows into the local
     /// transcript on foreground — without a session.resume.
+    func testForegroundDeltaAdvancesOnceAndResyncDiscardsStaleRows() async {
+        let active = session("stored-a")
+        var queries: [String] = []
+        var resumes = 0
+        let harness = makeHarness(lifecycleOperations: ChatResumeLifecycleOperations(
+            openSession: { _, id, _ in
+                resumes += 1
+                return SessionResumeResult(sessionId: id, messages: [], snapshot: SessionRuntimeSnapshot(object: ["running": .bool(false)]))
+            },
+            persistedTranscript: { _, _, query in
+                queries.append(query)
+                let i = queries.count
+                let resync = i == 4
+                let ids = i == 1 ? [100, 101] : i == 2 ? [102, 103] : resync ? [104, 105] : []
+                let rows: [[String: Any]] = ids.map { id in
+                    ["id": String(id), "role": id.isMultiple(of: 2) ? "user" : "assistant",
+                     "content": "message \(id)", "timestamp": String(id)]
+                }
+                let fields: [String: Any] = ["last_row_id": ids.last ?? 103, "compaction_epoch": resync ? 2 : 1,
+                                             "transcript_revision": i == 1 ? "2:0:2:1" : resync ? "2:4:6:2" : "4:0:4:1",
+                                             "has_more": false, "next_cursor": NSNull()]
+                return .payload(["session_id": "stored-a", "messages": rows, "transcript_cursor": fields,
+                                 "delta": i > 1 && !resync, "resync_required": resync,
+                                 "pagination": ["limit": 40, "offset": 0, "order": i == 1 || resync ? "latest" : "oldest",
+                                                "returned": ids.count]])
+            },
+            refreshContext: { _, _ in }, verifyTransportHealth: { _ in },
+            probeActiveSessions: { _ in [LiveSessionStatus(runtimeSessionId: "runtime-a", storedSessionId: "stored-a", status: "idle")] }
+        ))
+        let box = await installConnectedClient(into: harness)
+        defer { box.client.disconnect() }
+        harness.appState.sessions = [active]
+        harness.appState.activeSessionId = active.id
+        let opened = await harness.appState.openSession(active.id)
+        XCTAssertTrue(opened)
+        for expected in [["100", "101", "102", "103"], ["100", "101", "102", "103"], ["104", "105"]] {
+            harness.appState.handleScenePhase(.background)
+            await runSceneActivation(harness)
+            XCTAssertEqual(harness.appState.messages.map(\.id), expected)
+        }
+        XCTAssertEqual(resumes, 1)
+        XCTAssertEqual(queries.count, 4)
+        XCTAssertTrue(queries.dropFirst().first?.contains("after_row_id=101") == true)
+        XCTAssertTrue(queries.dropFirst(2).allSatisfy { $0.contains("after_row_id=103") && $0.contains("since_revision=4%3A0%3A4%3A1") })
+    }
+
     func testForegroundMergesRemoteCompletedTurnAfterBackground() async {
         let active = session("stored-a")
         var probeCount = 0
