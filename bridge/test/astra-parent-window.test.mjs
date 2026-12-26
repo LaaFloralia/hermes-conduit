@@ -85,7 +85,9 @@ const seat = (id, provider, model, effort) => ({ id, provider, model, effort });
 test('astraParentWindow validates the active window, boundaries and auto-reads models.json', (t) => {
   assert.equal(astraParentWindow(registry, BEFORE_WINDOW), null);
   assert.deepEqual(astraParentWindow(registry, IN_WINDOW), WINDOW);
+  assert.deepEqual(astraParentWindow(registry, AT_END - 1), WINDOW);
   assert.equal(astraParentWindow(registry, AT_END), null);
+  assert.equal(astraParentWindow(registry, AT_END + 1), null);
   assert.equal(astraParentWindow({ ...registry, dispatch: { astraParentWindow: { ...WINDOW, enabled: false } } }, IN_WINDOW), null);
   assert.equal(astraParentWindow({ ...registry, dispatch: { astraParentWindow: { ...WINDOW, effortMaxForbidden: false } } }, IN_WINDOW), null);
   assert.equal(astraParentWindow({ ...registry, dispatch: { astraParentWindow: { ...WINDOW, allowedParents: [ASTRA_HIGH, 'carbon-high'] } } }, IN_WINDOW), null);
@@ -168,7 +170,9 @@ test('planRoute routes automatic Work parents to Astra High/XHigh inside the win
   assert.equal(isStandingProfile(ASTRA_XHIGH, { registry, now: IN_WINDOW }), true);
 
   // Exact expiry: clean reversion to standing Neon/Carbon and Claude standing behavior.
-  assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry, now: AT_END }).profile, 'neon-high');
+  for (const [now, expected] of [[AT_END - 1, ASTRA_HIGH], [AT_END, 'neon-high'], [AT_END + 1, 'neon-high']]) {
+    assert.equal(planRoute(gradeSession({ prompt: '実装とデバッグ' }), { registry, now }).profile, expected);
+  }
   assert.equal(planRoute(gradeSession({ prompt: 'トレード分析' }), { registry, now: AT_END }).profile, 'neon-xhigh');
   assert.equal(planRoute(gradeSession({ prompt: 'デザイン' }), { registry, now: AT_END }).profile, 'neon-high');
   assert.equal(isStandingProfile('opus-medium', { registry, now: AT_END }), true);

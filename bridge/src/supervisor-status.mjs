@@ -67,6 +67,19 @@ export async function activeReviewVersions(supervisorFile, now) {
 
 // Expose only aggregate activity, never raw worker output, identifiers, or
 // titles. Validate the worker lease separately from the last queue scan.
+function improvementCounters(value) {
+  const fields = ['knowledgeCount', 'candidateCount', 'pendingCount', 'promotedCount', 'regressionPreventedCount'];
+  if (!value || !fields.every((key) => count(value[key]))
+      || value.pendingCount + value.promotedCount > value.candidateCount
+      || value.regressionPreventedCount > value.promotedCount) return null;
+  const at = parseTime(value.latestPromotedAt);
+  if (value.promotedCount && (!at || typeof value.latestRevision !== 'string'
+      || !/^[a-f0-9]{40}$/.test(value.latestRevision))) return null;
+  return { ...Object.fromEntries(fields.map((key) => [key, value[key]])),
+    latestRevision: value.promotedCount ? value.latestRevision : null,
+    latestPromotedAt: value.promotedCount ? new Date(at.ms).toISOString() : null };
+}
+
 export async function readReviewerStatus(supervisorFile, now) {
   const missing = { state: 'unavailable', events: [] };
   if (!supervisorFile) return missing;
@@ -92,6 +105,7 @@ export async function readReviewerStatus(supervisorFile, now) {
   return { state, checkedAt: new Date(checked.ms).toISOString(), events,
     ...(!stale && ['ready', 'limited'].includes(raw.gate) ? { open: raw.open, deferred: raw.deferred } : {}),
     ...(state === 'running' ? { batchSize: raw.batchSize } : {}),
+    ...(!stale && raw.selfImprovement !== undefined ? { selfImprovement: improvementCounters(raw.selfImprovement) } : {}),
     ...(archived && archived.ms <= time ? { lastArchivedAt: new Date(archived.ms).toISOString() } : {}) };
 }
 
