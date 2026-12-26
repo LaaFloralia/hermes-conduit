@@ -507,6 +507,33 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                           "chat.working.word must be inside the app frame (\(tag))")
             XCTAssertTrue(activity.frame.intersects(word.frame),
                           "chat.working.word must be inside activity-container frame (\(tag))")
+
+            // Shimmer-cycle verification: 5 samples 0.40s apart span 1.6s of the
+            // 1.7s cycle, covering both the sweep and pause phases.
+            var cycleSamples: [String] = []
+            for sample in 0..<5 {
+                if sample > 0 { Thread.sleep(forTimeInterval: 0.40) }
+                let sampleWordExists = word.exists
+                let sampleWordLabel = sampleWordExists ? word.label : "<missing>"
+                let sampleActivityLabel = activity.label
+                let sampleWordInActivityCount = wordInActivity.count
+                let sampleStaticWordInActivityCount = staticWordInActivity.count
+                let sampleAppStaticWordCount = appStaticWord.count
+                let sampleGlobalWordCount = globalWord.count
+                let sampleDescendants = activity.descendants(matching: .any).allElementsBoundByIndex
+                let sampleReadoutLabels = [sampleActivityLabel] + sampleDescendants.map(\.label)
+                let sampleReadoutOccurrences = sampleReadoutLabels.filter { $0 == sampleWordLabel }.count
+                cycleSamples.append("sample=\(sample);wordExists=\(sampleWordExists);word.label=\(sampleWordLabel);activity.label=\(sampleActivityLabel);wordInActivity=\(sampleWordInActivityCount);staticWordInActivity=\(sampleStaticWordInActivityCount);appStaticWord=\(sampleAppStaticWordCount);globalWord=\(sampleGlobalWordCount);readoutOccurrences=\(sampleReadoutOccurrences)")
+                XCTAssertTrue(sampleWordExists, "cycle sample \(sample): chat.working.word staticText must exist (\(tag))")
+                XCTAssertEqual(sampleWordInActivityCount, 1, "cycle sample \(sample): activity-container must contain exactly one chat.working.word element (\(tag))")
+                XCTAssertEqual(sampleStaticWordInActivityCount, 1, "cycle sample \(sample): activity-container must contain exactly one staticText chat.working.word (\(tag))")
+                XCTAssertEqual(sampleAppStaticWordCount, 1, "cycle sample \(sample): app must expose exactly one staticText chat.working.word (\(tag))")
+                XCTAssertEqual(sampleGlobalWordCount, 1, "cycle sample \(sample): app must expose exactly one chat.working.word element (\(tag))")
+                XCTAssertEqual(sampleWordLabel, "Working with files", "cycle sample \(sample): read_file must read as Working with files (\(tag))")
+                XCTAssertNotEqual(sampleActivityLabel, sampleWordLabel, "cycle sample \(sample): activity-container must not duplicate the .word readout (\(tag))")
+                XCTAssertEqual(sampleReadoutOccurrences, 1, "cycle sample \(sample): activity-container must expose the .word label exactly once (\(tag)); got \(sampleReadoutOccurrences)")
+            }
+            attachText("tool-\(tag)-cycle-samples", cycleSamples.joined(separator: "\n"))
         }
     }
 

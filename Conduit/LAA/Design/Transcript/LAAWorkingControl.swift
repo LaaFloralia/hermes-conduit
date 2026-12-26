@@ -714,32 +714,32 @@ struct LAAShimmerTextModifier: ViewModifier {
                 let sweeping = elapsed <= Self.sweepDuration
                 let progress = sweeping ? CGFloat(elapsed / Self.sweepDuration) : 1.0
                 let center: CGFloat = -0.22 + 1.44 * progress
+                let maskBaseOpacity = baseOpacity
 
                 content
-                    .opacity(baseOpacity)
-                    .overlay {
-                        if sweeping {
-                            content
-                                .mask {
-                                    Canvas { canvas, size in
-                                        guard size.width > 0, size.height > 0 else { return }
-                                        let start = CGPoint(x: size.width * (center - Self.halfBand), y: size.height * 0.5)
-                                        let end = CGPoint(x: size.width * (center + Self.halfBand), y: size.height * 0.5)
-                                        let gradient = Gradient(stops: [
-                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.0), location: 0.0),
-                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.45), location: 0.25),
-                                            .init(color: LAAModelInk.burstCoreWhite, location: 0.50),
-                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.45), location: 0.75),
-                                            .init(color: LAAModelInk.burstCoreWhite.opacity(0.0), location: 1.0),
-                                        ])
-                                        canvas.fill(
-                                            Path(CGRect(origin: .zero, size: size)),
-                                            with: .linearGradient(gradient, startPoint: start, endPoint: end)
-                                        )
-                                    }
-                                }
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
+                    .mask {
+                        Canvas { canvas, size in
+                            guard size.width > 0, size.height > 0 else { return }
+                            let bounds = Path(CGRect(origin: .zero, size: size))
+                            canvas.fill(
+                                bounds,
+                                with: .color(LAAModelInk.burstCoreWhite.opacity(maskBaseOpacity))
+                            )
+                            if sweeping {
+                                let start = CGPoint(x: size.width * (center - Self.halfBand), y: size.height * 0.5)
+                                let end = CGPoint(x: size.width * (center + Self.halfBand), y: size.height * 0.5)
+                                let gradient = Gradient(stops: [
+                                    .init(color: LAAModelInk.burstCoreWhite.opacity(0.0), location: 0.0),
+                                    .init(color: LAAModelInk.burstCoreWhite.opacity(0.45), location: 0.25),
+                                    .init(color: LAAModelInk.burstCoreWhite, location: 0.50),
+                                    .init(color: LAAModelInk.burstCoreWhite.opacity(0.45), location: 0.75),
+                                    .init(color: LAAModelInk.burstCoreWhite.opacity(0.0), location: 1.0),
+                                ])
+                                canvas.fill(
+                                    bounds,
+                                    with: .linearGradient(gradient, startPoint: start, endPoint: end)
+                                )
+                            }
                         }
                     }
             }
