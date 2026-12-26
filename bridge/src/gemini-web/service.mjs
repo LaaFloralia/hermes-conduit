@@ -21,17 +21,43 @@ export const THINKING_LEVELS = new Set(['low', 'standard', 'high']);
 export const STATIC_ROLES = Object.freeze({
   ultra1: Object.freeze({
     accountId: 'ultra1',
-    role: 'interactive_chat_project',
-    budgetPct: 90,
+    role: 'primary_active',
+    budgetPct: 100,
     priority: 'interactive',
   }),
   ultra2: Object.freeze({
     accountId: 'ultra2',
-    role: 'routines_and_session_delegation',
-    budgetPct: 80,
-    priority: 'batch',
+    role: 'standby_zero_consumption_reserve',
+    budgetPct: 0,
+    priority: 'standby',
   }),
 });
+
+const ULTRA2_OPT_IN_BUDGET_PCT = 80;
+const DEFAULT_POLICY_FILE = '/Users/laa/hq/harness/web-gemini-dots-policy.json';
+
+export function ultra2EnabledByPolicy(env = process.env) {
+  const file = env.LAA_WEB_GEMINI_POLICY_FILE || DEFAULT_POLICY_FILE;
+  if (!existsSync(file)) return false;
+  try {
+    const pol = JSON.parse(readFileSync(file, 'utf8'));
+    const ar = pol?.accountRouting;
+    if (!ar || typeof ar !== 'object') return false;
+    if (ar.ultra2Enabled === false) return false;
+    if (String(ar.batchAccount || '').trim().toLowerCase() === 'ultra1') return false;
+    return ar.ultra2Enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+function roleInfoFor(accountId, env = process.env) {
+  const base = STATIC_ROLES[accountId];
+  if (accountId === 'ultra2' && ultra2EnabledByPolicy(env)) {
+    return { ...base, role: 'routines_and_session_delegation', budgetPct: ULTRA2_OPT_IN_BUDGET_PCT, priority: 'batch', locked: false };
+  }
+  return { ...base, locked: accountId === 'ultra2' };
+}
 
 export const ULTRA2_DELEGATION_KINDS = new Set([
   'session-subtask',
@@ -55,21 +81,24 @@ const ownerThreadRegex = (acct) => (acct === 'ultra1'
 const DEFAULT_PRIORITY_FILE = join(homedir(), '.local', 'state', 'laa-usage', 'account-priority.json');
 
 export function resolveActiveGeminiWebAccount(env = process.env, now = new Date()) {
+  // ultra1 is the default/fallback active account. ultra2 is only routed when
+  // explicitly enabled in both policy (accountRouting.ultra2Enabled) and priority.
+  if (!ultra2EnabledByPolicy(env)) return 'ultra1';
   const file = env.LAA_ACCOUNT_PRIORITY_FILE || (env.NODE_TEST_CONTEXT ? null : DEFAULT_PRIORITY_FILE);
-  if (!file || !existsSync(file)) return 'ultra2';
+  if (!file || !existsSync(file)) return 'ultra1';
   try {
     const doc = JSON.parse(readFileSync(file, 'utf8'));
     const google = doc?.google;
-    if (!google || typeof google !== 'object') return 'ultra2';
+    if (!google || typeof google !== 'object') return 'ultra1';
     const jstDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(now);
-    const ultraEnd = google.accounts?.ultra;
-    const ultraActive = Object.hasOwn(google.accounts ?? {}, 'ultra') && (!ultraEnd || jstDay < ultraEnd);
+    const ultra2End = google.accounts?.ultra2;
+    const ultra2Active = Object.hasOwn(google.accounts ?? {}, 'ultra2') && (!ultra2End || jstDay < ultra2End);
     let choice = google.preferred;
     const special = google.dates?.[jstDay];
     if (special && google.changedOn !== jstDay) choice = special;
-    return choice === 'ultra' && ultraActive ? 'ultra1' : 'ultra2';
+    return choice === 'ultra2' && ultra2Active ? 'ultra2' : 'ultra1';
   } catch {
-    return 'ultra2';
+    return 'ultra1';
   }
 }
 
@@ -154,7 +183,7 @@ function readUsageFile(geminiStateDir) {
 }
 
 function summarizeAccountUsage(rawAccounts, accountId) {
-  const roleInfo = STATIC_ROLES[accountId];
+  const roleInfo = roleInfoFor(accountId);
   const snap = rawAccounts?.[accountId] ?? null;
   const checkedAt = typeof snap?.checkedAt === 'string' ? snap.checkedAt : null;
   const checkedMs = checkedAt ? Date.parse(checkedAt) : NaN;
@@ -167,12 +196,13 @@ function summarizeAccountUsage(rawAccounts, accountId) {
   const weeklyPastReset = weeklyResetsAt ? Date.parse(weeklyResetsAt) <= Date.now() : false;
   const effectiveFresh = fresh && !fiveHourPastReset && !weeklyPastReset;
   const maxPct = Math.max(fiveHourPct ?? -1, weeklyPct ?? -1);
-  const preLimitReached = effectiveFresh && maxPct >= roleInfo.budgetPct;
+  const preLimitReached = roleInfo.locked ? true : (effectiveFresh && maxPct >= roleInfo.budgetPct);
   return {
     accountId,
     role: roleInfo.role,
     priority: roleInfo.priority,
     budgetPct: roleInfo.budgetPct,
+    locked: roleInfo.locked,
     autoFailover: false,
     plan: snap?.plan ?? null,
     checkedAt,
@@ -234,7 +264,7 @@ function safeJobSummary(rec, bucket, includeResponse = false) {
     ready: status === 'ready',
     terminal: bucket === 'done',
     accountId: rec?.account ?? res.accountId ?? null,
-    role: rec?.role ?? (STATIC_ROLES[rec?.account ?? res.accountId]?.role ?? null),
+    role: rec?.role ?? (roleInfoFor(rec?.account ?? res.accountId)?.role ?? null),
     priority: rec?.priority ?? null,
     kind: rec?.kind ?? res?.submitted?.kind ?? null,
     dataClass: rec?.dataClass ?? res?.submitted?.dataClass ?? null,
@@ -378,6 +408,8 @@ export function createGeminiWebService({
     return {
       autoFailover: false,
       serializedQueue: true,
+      activeAccount: resolveActiveGeminiWebAccount(),
+      ultra2Enabled: ultra2EnabledByPolicy(),
       accounts,
       queue: queue.counts,
       recentJobs: queue.items,
@@ -391,7 +423,7 @@ export function createGeminiWebService({
     const { counts, items } = listQueueBucketCountsAndItems(queueDir, { account: activeAcct, limit });
     return {
       accountId: activeAcct,
-      role: STATIC_ROLES[activeAcct].role,
+      role: roleInfoFor(activeAcct).role,
       autoFailover: false,
       ultra2: accounts[activeAcct],
       counts,
@@ -445,8 +477,9 @@ export function createGeminiWebService({
     const surface = normalizeSurface(body.surface);
     const model = normalizeModel(body.model);
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
-    const maxBudget = STATIC_ROLES[activeAcct].budgetPct;
-    const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
+    const roleInfo = roleInfoFor(activeAcct);
+    const maxBudget = roleInfo.budgetPct;
+    const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : roleInfo.budgetPct;
     if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > maxBudget) {
       throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ${activeAcct} must be an integer between 1 and ${maxBudget}`));
     }
@@ -519,7 +552,7 @@ export function createGeminiWebService({
         ready: false,
         terminal: false,
         accountId: activeAcct,
-        role: STATIC_ROLES[activeAcct].role,
+        role: roleInfo.role,
         priority: 'batch',
         kind,
         dataClass,
@@ -585,8 +618,9 @@ export function createGeminiWebService({
     const surface = normalizeSurface(body.surface);
     const model = normalizeModel(body.model);
     const thinking = normalizeThinking(body.thinking, surface, model, 'high');
-    const maxBudget = STATIC_ROLES[activeAcct].budgetPct;
-    const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : STATIC_ROLES.ultra2.budgetPct;
+    const roleInfo = roleInfoFor(activeAcct);
+    const maxBudget = roleInfo.budgetPct;
+    const budgetPct = body.budgetPct !== undefined ? Number(body.budgetPct) : roleInfo.budgetPct;
     if (!Number.isInteger(budgetPct) || budgetPct < 1 || budgetPct > maxBudget) {
       throw markBeforeWrite(badRequest('invalid_budget_pct', `budgetPct for ${activeAcct} must be an integer between 1 and ${maxBudget}`));
     }
@@ -657,7 +691,7 @@ export function createGeminiWebService({
         ready: false,
         terminal: false,
         accountId: activeAcct,
-        role: 'interactive_chat_project',
+        role: roleInfo.role,
         priority: 'interactive',
         kind: 'owner-fallback',
         dataClass,
