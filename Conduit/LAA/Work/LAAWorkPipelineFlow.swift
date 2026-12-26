@@ -304,7 +304,8 @@ enum LAAWorkPipelinePresentation {
     ) -> LAAWorkPipelineMetric {
         let count = max(0, runningSessions)
         let dotsSnapshot = dotsPoll.snapshot
-        let activeDots = activeDotsCount(in: dotsSnapshot)
+        // Same stale-seat rule as the one-line summary: 0 active with an unread seat is "—", not 0/2.
+        let activeDots = liveDotsCount(in: dotsSnapshot)
 
         let full: String
         let narrow: String

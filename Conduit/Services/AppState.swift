@@ -4234,11 +4234,19 @@ final class AppState: ObservableObject {
             // Covers prepared and direct dials, widget launches and the Haru
             // handoff (same plan id, different route), before CallKit starts.
             guard oldValue != laaStaffCallPlan else { return }
+            if let plan = laaStaffCallPlan, plan.engine == .gptLive, plan.usesGPTSubscription {
+                laaStaffGPTLiveCallVoice = LAAStaffGPTLiveVoice.stored(in: defaults)
+            } else {
+                laaStaffGPTLiveCallVoice = nil
+            }
             invalidateLocalLiveBinding()
             localSpeechWarmup?.cancel()
             localSpeechWarmup = laaStaffCallPlan.flatMap { LAAStaffCallEngineStore.shared.prewarmLocalSpeech($0) }
         }
     }
+    /// The shared GPT-Live subscription voice captured when the call's plan
+    /// was set, so a change during the call applies from the next one.
+    private var laaStaffGPTLiveCallVoice: String?
     private var localSpeechWarmup: Task<Void, Never>?
     /// True while a Haru verification voice call owns the employee call screen.
     @Published var laaHaruCallShown = false
@@ -4360,7 +4368,7 @@ final class AppState: ObservableObject {
         case .engine(let engine):
             savedVoice = LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: engine)
         case .gptSubscription:
-            savedVoice = LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: .gptLive)
+            savedVoice = LAAStaffGPTLiveVoice.stored(in: defaults)
         case .haru(let fallback):
             savedVoice = fallback.flatMap { LAAEmployeeCallVoice.saved(in: loadVoiceProfilePreferences(profile: profile), engine: $0) }
         }
@@ -4575,19 +4583,38 @@ final class AppState: ObservableObject {
     }
 
     /// The voice GPT-Live speaks with on this profile; nil is the host's
-    /// configured voice.
+    /// configured voice. LAA shares one subscription voice across all staff
+    /// calls, juniper until changed.
     var gptLiveVoice: String? {
-        loadVoiceProfilePreferences(profile: activeProfile).gptLiveVoice
+        #if LAA_BUILD
+        return LAAStaffGPTLiveVoice.stored(in: defaults)
+        #else
+        return loadVoiceProfilePreferences(profile: activeProfile).gptLiveVoice
+        #endif
     }
 
     /// Applies from the next GPT-Live conversation.
     func setGPTLiveVoice(_ voice: String?) {
+        #if LAA_BUILD
+        let stored = voice.flatMap { $0.isEmpty ? nil : $0 }
+        guard let stored else {
+            guard defaults.string(forKey: LAAStaffGPTLiveVoice.defaultsKey) != nil else { return }
+            objectWillChange.send()
+            defaults.removeObject(forKey: LAAStaffGPTLiveVoice.defaultsKey)
+            return
+        }
+        guard LAAStaffGPTLiveVoice.names.contains(stored) else { return }
+        guard LAAStaffGPTLiveVoice.stored(in: defaults) != stored else { return }
+        objectWillChange.send()
+        LAAStaffGPTLiveVoice.save(stored, in: defaults)
+        #else
         var preferences = loadVoiceProfilePreferences(profile: activeProfile)
         let stored = voice.flatMap { $0.isEmpty ? nil : $0 }
         guard preferences.gptLiveVoice != stored else { return }
         objectWillChange.send()
         preferences.gptLiveVoice = stored
         saveVoiceProfilePreferences(preferences, profile: activeProfile)
+        #endif
     }
 
     // MARK: GPT-Live billing (#559)
@@ -4621,11 +4648,7 @@ final class AppState: ObservableObject {
     /// without having said so.
     var gptLiveCallBilling: GPTLiveBilling {
         #if LAA_BUILD
-        if let plan = laaStaffCallPlan, plan.engine == .gptLive {
-            return plan.usesGPTSubscription ? .subscription : .api
-        }
-        // Saved preferences from another build must never put an LAA call on
-        // the API key, including a call initiated by Hermes.
+        // A stale staff plan or imported preference never authorizes API billing.
         return .subscription
         #else
         let preferences = loadVoiceProfilePreferences(profile: activeProfile)
@@ -4638,7 +4661,14 @@ final class AppState: ObservableObject {
 
     /// The voice for the next call, from the list of the path it's billed on.
     var gptLiveCallVoice: String? {
-        gptLiveCallBilling == .api ? gptLiveAPIVoice : gptLiveVoice
+        #if LAA_BUILD
+        if let plan = laaStaffCallPlan, plan.engine == .gptLive, plan.usesGPTSubscription {
+            return laaStaffGPTLiveCallVoice ?? LAAStaffGPTLiveVoice.stored(in: defaults)
+        }
+        return LAAStaffGPTLiveVoice.stored(in: defaults)
+        #else
+        return gptLiveCallBilling == .api ? gptLiveAPIVoice : gptLiveVoice
+        #endif
     }
 
     var gptLiveAPIVoice: String? {

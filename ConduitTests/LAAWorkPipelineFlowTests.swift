@@ -351,6 +351,37 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         XCTAssertEqual(idleFailedDots.tone, .error)
     }
 
+    func testSwarmsTileMatchesUnreadDotsSummary() {
+        let now = Date(timeIntervalSince1970: 1_766_700_000)
+
+        // 0 active with a stale seat: the tile must say "Dots —", not "Dots 0/2".
+        var mixedPoll = LAAWorkDotsPollState()
+        if let snap = LAAWorkDotsFixture.snapshot(named: "mixed-states", now: now) {
+            mixedPoll.apply(.updated(snap, etag: nil))
+        }
+        let mixed = LAAWorkPipelinePresentation.swarms(
+            runningSessions: 0,
+            dotsPoll: mixedPoll,
+            hasLoadedSessions: true
+        )
+        XCTAssertEqual(mixed.full, "0 · Dots —")
+        XCTAssertEqual(mixed.narrow, "0 · D—")
+        XCTAssertEqual(mixed.tone, .attention)
+
+        // One active seat still counts even when the other seat is unavailable.
+        var unavailablePoll = LAAWorkDotsPollState()
+        if let snap = LAAWorkDotsFixture.snapshot(named: "unavailable", now: now) {
+            unavailablePoll.apply(.updated(snap, etag: nil))
+        }
+        let unavailable = LAAWorkPipelinePresentation.swarms(
+            runningSessions: 0,
+            dotsPoll: unavailablePoll,
+            hasLoadedSessions: true
+        )
+        XCTAssertEqual(unavailable.full, "0 · Dots 1/2")
+        XCTAssertEqual(unavailable.narrow, "0 · D1/2")
+    }
+
     // MARK: - Stage 04: Veritas Gate
 
     func testVeritasPresentationPrecedenceBatchSizeAndZeroTriangleInText() {
@@ -491,8 +522,10 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
     }
 
     private func colab(_ id: String, _ active: Int?, balance: Double? = nil, rate: Double? = nil,
-                       fresh: Bool = true) -> LAAReviewerSnapshot.Compute.Colab.Account {
-        .init(id: id, active: active, limit: 5, balance: balance, rate: rate, fresh: fresh)
+                       fresh: Bool = true, updatedAt: String? = nil,
+                       lastBalance: Double? = nil) -> LAAReviewerSnapshot.Compute.Colab.Account {
+        .init(id: id, active: active, limit: 5, balance: balance, rate: rate, fresh: fresh,
+              updatedAt: updatedAt, lastBalance: lastBalance)
     }
 
     private func web(_ id: String = "ultra1", running: Int = 0, queued: Int = 0, submits: Int = 0, limited: Bool = false,
@@ -537,6 +570,64 @@ final class LAAWorkPipelineFlowTests: XCTestCase {
         let staleRunning = LAAWorkLiveCompute(compute: compute(colab: [colab("ultra1", 3, fresh: false)])).colab
         XCTAssertEqual(staleRunning.headline.mark, .unread)
         XCTAssertEqual(LAAWorkLiveCompute(compute: nil).colab.headline.text, "Colab 未確認")
+    }
+
+    func testLiveColabUnreadShowsLastCheckedAndLastKnownBalance() {
+        let stamp = "2026-12-27T00:15:00.000Z"
+        let clock = LAAWorkComputePresentation.clockLabel(stamp)!
+        let units = LAAWorkLiveCompute.units(4009)
+
+        // Both stale accounts: newest updatedAt and summed lastBalance.
+        let both = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", nil, fresh: false, updatedAt: "2026-12-27T00:10:00.000Z", lastBalance: 1773),
+            colab("ultra2", nil, fresh: false, updatedAt: stamp, lastBalance: 2236),
+        ])).colab
+        XCTAssertEqual(both.headline.text, "Colab 未確認")
+        XCTAssertEqual(both.lastCheckedAt, stamp)
+        XCTAssertEqual(both.lastKnownBalance, 4009)
+        XCTAssertEqual(both.unreadDetail, "最終確認 \(clock) · 当時の残高 \(units)")
+
+        // Only the timestamp is known.
+        let clockOnly = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", nil, fresh: false, updatedAt: stamp),
+        ])).colab
+        XCTAssertEqual(clockOnly.unreadDetail, "最終確認 \(clock)")
+
+        // Only the balance is known.
+        let balanceOnly = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", nil, fresh: false, lastBalance: 4009),
+        ])).colab
+        XCTAssertEqual(balanceOnly.unreadDetail, "当時の残高 \(units)")
+
+        // Neither is known: plain unread, no subline.
+        let neither = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", nil, fresh: false),
+        ])).colab
+        XCTAssertNil(neither.unreadDetail)
+        XCTAssertNil(LAAWorkLiveCompute(compute: nil).colab.unreadDetail)
+
+        // Live accounts never show the stale subline.
+        let live = LAAWorkLiveCompute(compute: compute(colab: [
+            colab("ultra1", 2, balance: 1773, rate: 5.4),
+        ])).colab
+        XCTAssertNil(live.unreadDetail)
+    }
+
+    func testColabAccountDecodesLegacyAndStaleFields() throws {
+        let legacy = try JSONDecoder().decode(
+            LAAReviewerSnapshot.Compute.Colab.Account.self,
+            from: Data(#"{"id":"ultra1","active":1,"limit":5,"balance":100.5,"rate":0.5,"fresh":true}"#.utf8)
+        )
+        XCTAssertNil(legacy.updatedAt)
+        XCTAssertNil(legacy.lastBalance)
+
+        let stale = try JSONDecoder().decode(
+            LAAReviewerSnapshot.Compute.Colab.Account.self,
+            from: Data(#"{"id":"ultra1","active":null,"limit":null,"balance":null,"rate":null,"fresh":false,"updatedAt":"2026-12-27T00:15:00.000Z","lastBalance":4009}"#.utf8)
+        )
+        XCTAssertEqual(stale.updatedAt, "2026-12-27T00:15:00.000Z")
+        XCTAssertEqual(stale.lastBalance, 4009)
+        XCTAssertNil(stale.balance)
     }
 
     func testLiveWebGeminiFollowsRunningLimitedQueuedIdleUnreadOrder() {

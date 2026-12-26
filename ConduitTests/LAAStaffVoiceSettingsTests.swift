@@ -97,6 +97,64 @@ final class LAAStaffVoiceSettingsTests: XCTestCase {
         XCTAssertEqual(store.engine, .localLive)
         XCTAssertEqual(recorded, [.gptLiveAPI, .localLive])
     }
+
+    func testStaffGPTLiveVoiceDefaultsToJuniperAndPersistsAcrossRestarts() {
+        let suite = "LAAStaffGPTLiveVoice.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            return XCTFail("Expected a scratch defaults suite")
+        }
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(LAAStaffGPTLiveVoice.stored(in: defaults), "juniper")
+        XCTAssertEqual(LAAStaffGPTLiveVoice.names, GPTLiveVoice.all.map(\.name))
+        XCTAssertEqual(LAAStaffGPTLiveVoice.names.count, 9)
+        XCTAssertTrue(LAAStaffGPTLiveVoice.names.contains("juniper"))
+
+        LAAStaffGPTLiveVoice.save("ember", in: defaults)
+        XCTAssertEqual(LAAStaffGPTLiveVoice.stored(in: defaults), "ember")
+        if let restarted = UserDefaults(suiteName: suite) {
+            XCTAssertEqual(LAAStaffGPTLiveVoice.stored(in: restarted), "ember", "The choice survives a restart")
+        } else {
+            XCTFail("Expected a restarted defaults suite")
+        }
+
+        LAAStaffGPTLiveVoice.save("newvoice", in: defaults)
+        XCTAssertEqual(LAAStaffGPTLiveVoice.stored(in: defaults), "ember", "A name this build doesn't list is ignored")
+
+        defaults.set("newvoice", forKey: LAAStaffGPTLiveVoice.defaultsKey)
+        XCTAssertEqual(LAAStaffGPTLiveVoice.stored(in: defaults), "juniper", "A stale stored name falls back to juniper")
+    }
+
+    func testStaffGPTLiveVoiceAppStateUsesSharedSelectionAndNeverStaleAPI() {
+        let defaults = makeScratchDefaults("LAAStaffGPTLiveVoiceAppState")
+        let appState = AppState(defaults: defaults, loadSavedConnection: false)
+        XCTAssertEqual(appState.gptLiveVoice, "juniper")
+        XCTAssertEqual(appState.gptLiveCallVoice, "juniper")
+
+        appState.setGPTLiveAPIVoice("cedar")
+        XCTAssertEqual(appState.gptLiveCallVoice, "juniper", "A stale API voice never reaches a subscription call")
+
+        appState.setGPTLiveVoice("ember")
+        XCTAssertEqual(appState.gptLiveVoice, "ember")
+        XCTAssertEqual(appState.gptLiveCallVoice, "ember")
+
+        appState.setGPTLiveVoice("newvoice")
+        XCTAssertEqual(appState.gptLiveVoice, "ember", "Only the nine GPTLiveVoice choices are accepted")
+
+        guard let plan = LAAEmployeeCallPlan.make(profile: "laa-cto", route: .gptSubscription, savedVoice: nil) else {
+            return XCTFail("Expected a GPT subscription plan")
+        }
+        appState.laaStaffCallPlan = plan
+        XCTAssertEqual(appState.gptLiveCallBilling, .subscription)
+        XCTAssertEqual(appState.gptLiveCallVoice, "ember", "The staff subscription call uses the shared selection")
+
+        LAAStaffGPTLiveVoice.save("maple", in: defaults)
+        XCTAssertEqual(appState.gptLiveCallVoice, "ember", "A change during the call applies from the next one")
+
+        appState.laaStaffCallPlan = nil
+        appState.laaStaffCallPlan = plan
+        XCTAssertEqual(appState.gptLiveCallVoice, "maple", "The next call picks up the new shared selection")
+    }
 }
 
 private final class SpeechResponse: URLProtocol, @unchecked Sendable {

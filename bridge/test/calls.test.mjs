@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startBridge } from './helpers.mjs';
-import { resolveCallEngines } from '../src/routes/calls.mjs';
+import { classifyGptLiveApiFailure, resolveCallEngines } from '../src/routes/calls.mjs';
 
 const endpoint = '/v1/calls/engine';
 const waiting = {
@@ -168,7 +168,7 @@ test('a malformed file falls back to the defaults and warns once per read', asyn
 const OFFER = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n';
 const ANSWER = 'v=0\r\no=- 9 9 IN IP4 127.0.0.1\r\n';
 
-test('staff phone mode: local_live default, gpt_live_api selectable only when switched on with the OpenAI key reference', async (t) => {
+test('staff phone mode: local_live default, legacy gpt_live_api selects ChatGPT subscription without an OpenAI key reference', async (t) => {
   const paths = files(t);
   const bridge = await startBridge({ calls: paths });
   t.after(() => bridge.close());
@@ -183,14 +183,23 @@ test('staff phone mode: local_live default, gpt_live_api selectable only when sw
   for (const bad of [{}, { mode: 'gpt_live' }, { mode: 'local_live', extra: 1 }, [], { mode: 7 }]) {
     assert.equal((await bridge.request(endpoint, { method: 'PUT', token: write, body: bad })).status, 400);
   }
-  // Not switched on yet: refused, nothing written.
-  let refused = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
-  assert.equal(refused.status, 409);
-  assert.equal(refused.body.error.code, 'engine_unavailable');
-  // Switched on but no OpenAI key reference: still refused.
+  // The legacy mode selects the ChatGPT subscription even with no API key
+  // reference and no gpt_live_api switch in the file.
+  let put = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
+  assert.equal(put.status, 200);
+  assert.equal(put.body.data.mode, 'gpt_live_api');
+  assert.equal(put.body.data.engine, null, 'paid API engine is not enabled without a key reference');
+  assert.deepEqual(put.body.data.order, ['gpt_live_api', 'gemini_live', 'local_live']);
+  assert.equal(put.body.data.engines.gpt_live_api.enabled, false);
+  assert.equal(JSON.parse(readFileSync(paths.file, 'utf8')).mode, 'gpt_live_api');
+  // Back to Local Live.
+  put = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'local_live' } });
+  assert.equal(put.status, 200);
+  assert.equal(put.body.data.mode, 'local_live');
+  assert.equal(put.body.data.engine, 'local_live');
+  assert.deepEqual(put.body.data.order, ['gemini_live', 'local_live']);
+  // The OpenAI key reference still controls the legacy API engine status.
   writeFileSync(paths.file, JSON.stringify({ gpt_live_api: { enabled: true } }));
-  refused = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
-  assert.equal(refused.status, 409);
   for (const ref of ['"op://Agents/Example/field', '"opaque"', 'op://Other/Item/field']) {
     writeFileSync(paths.openaiEnvFile, `OPENAI_API_KEY=${ref}\n`);
     assert.equal((await bridge.request(endpoint, { token: read })).body.data.engines.gpt_live_api.enabled, false);
@@ -199,8 +208,9 @@ test('staff phone mode: local_live default, gpt_live_api selectable only when sw
     writeFileSync(paths.openaiEnvFile, `OPENAI_API_KEY=${quote}op://Agents/OpenAI API LAA/credential${quote}\n`);
     assert.equal((await bridge.request(endpoint, { token: read })).body.data.engines.gpt_live_api.enabled, true);
   }
-  // Both modes selectable and read back.
-  let put = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
+  // With the key reference the legacy API engine status is enabled, and the
+  // mode still reads back; other fields are preserved.
+  put = await bridge.request(endpoint, { method: 'PUT', token: write, body: { mode: 'gpt_live_api' } });
   assert.equal(put.status, 200);
   assert.equal(put.body.data.mode, 'gpt_live_api');
   assert.equal(put.body.data.engine, 'gpt_live_api');
@@ -216,57 +226,48 @@ test('staff phone mode: local_live default, gpt_live_api selectable only when sw
 
 test('a selected but unavailable API mode is not silently replaced by Local Live', () => {
   const resolved = resolveCallEngines({ mode: 'gpt_live_api' }, { openaiKeyReference: true });
+  assert.equal(resolved.mode, 'gpt_live_api');
   assert.equal(resolved.engine, null);
   assert.equal(resolved.engines.gpt_live_api.code, 'switched_off');
   assert.equal(resolveCallEngines({ mode: 'bogus' }).mode, 'local_live');
 });
 
-test('GPT Live API session: status, billing api only, daily cap, refund on refusal, no key in responses', async (t) => {
-  const paths = files(t);
-  writeFileSync(paths.file, JSON.stringify({ mode: 'gpt_live_api', gpt_live_api: { enabled: true, dailyCalls: 2, voice: 'cedar' } }));
-  writeFileSync(paths.openaiEnvFile, 'OPENAI_API_KEY=op://Agents/OpenAI API LAA/credential\n');
+test('GPT Live API session: status reports paid API disabled, billing api only, paid exchange denied before secrets or network', async (t) => {
   const calls = [];
-  let reply = { ok: true, answered: true, status: 201, sessionId: 'sess_123', sdp: ANSWER };
-  const bridge = await startBridge({ calls: { ...paths, exchange: async (request) => { calls.push(request); return reply; } } });
-  t.after(() => bridge.close());
-  const write = await bridge.token(['sessions:write', 'sessions:read']);
-  const status = await bridge.request('/v1/calls/gpt-live/status?profile=laa-monet', { token: write });
+  const events = [];
+  const { bridge, paths, token, path, post } = await gptLiveBridge(t, {
+    exchange: async (request) => { calls.push(request); return { ok: true, answered: true, status: 201, sessionId: 'sess_123', sdp: ANSWER }; },
+    log: (entry) => events.push(entry),
+  });
+  const status = await bridge.request('/v1/calls/gpt-live/status?profile=laa-monet', { token });
   assert.equal(status.status, 200);
-  assert.equal(status.body.data.available, false, 'subscription path never available');
-  assert.equal(status.body.data.api.available, true);
+  assert.equal(status.body.data.available, false, 'subscription path never available through the Bridge');
+  assert.equal(status.body.data.api.available, false, 'paid API is disabled');
+  assert.equal(status.body.data.api.enabled, true, 'legacy API status still reports the key reference');
+  assert.equal(status.body.data.api.selected, true);
   assert.equal(status.body.data.api.model, 'gpt-live-1.2');
-  assert.equal((await bridge.request('/v1/calls/gpt-live/status?profile=laa-nobody', { token: write })).status, 400);
-  const path = '/v1/calls/gpt-live/session?profile=laa-cto';
-  assert.equal((await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER } })).status, 400, 'billing must be named api');
-  assert.equal((await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'subscription' } })).status, 400);
-  const ok = await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api', briefing: '社長と話す' } });
-  assert.equal(ok.status, 200);
-  assert.deepEqual(ok.body.data, { ok: true, auth: 'api', session: { id: 'sess_123' }, transport: { type: 'webrtc', sdp: ANSWER },
-    source: 'bridge', model: 'gpt-live-1.2', voice: 'cedar', briefing_applied: true, greeting_applied: false });
-  assert.equal(calls[0].session.model, 'gpt-live-1.2');
-  assert.match(calls[0].session.instructions, /社長と話す/);
-  assert.match(calls[0].session.instructions, /do not speak first/);
-  // A refusal before any 2xx gives the slot back.
-  reply = { ok: false, answered: false, status: 429, code: 'http_429', message: 'OpenAIの利用上限または残高不足です（HTTP 429）。' };
-  const refused = await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api' } });
-  assert.equal(refused.status, 429);
-  assert.equal(refused.body.error.code, 'gpt_live_api_quota');
-  assert.equal(refused.body.error.retryable, false);
-  assert.match(refused.body.error.message, /No other voice path was used/);
-  assert.equal(JSON.parse(readFileSync(paths.usageFile, 'utf8')).calls, 1);
-  reply = { ok: true, answered: true, status: 201, sessionId: 'sess_456', sdp: ANSWER };
-  assert.equal((await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api' } })).status, 200);
-  // Daily cap reached.
-  const capped = await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api' } });
-  assert.equal(capped.status, 403);
-  assert.equal(capped.body.error.code, 'gpt_live_api_unavailable');
-  assert.equal(calls.length, 3);
-  // Back on Local Live: the API session is refused without an exchange.
+  assert.match(status.body.data.api.reason, /有料通話は無効/);
+  assert.equal((await bridge.request('/v1/calls/gpt-live/status?profile=laa-nobody', { token })).status, 400);
+  assert.equal((await bridge.request(path, { method: 'POST', token, body: { sdp: OFFER } })).status, 400, 'billing must be named api');
+  assert.equal((await bridge.request(path, { method: 'POST', token, body: { sdp: OFFER, billing: 'subscription' } })).status, 400);
+  assert.equal((await bridge.request(path, { method: 'POST', token, body: { sdp: 'not-an-offer', billing: 'api' } })).status, 400);
+  const denied = await post({ sdp: OFFER, billing: 'api', briefing: '社長と話す' });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'gpt_live_api_unavailable');
+  assert.equal(denied.body.error.retryable, false);
+  assert.match(denied.body.error.message, /有料通話は無効/);
+  assert.match(denied.body.error.message, /No other voice path was used/);
+  assert.equal(calls.length, 0, 'paid exchange is never called');
+  assert.throws(() => readFileSync(paths.usageFile), /ENOENT/, 'usage is not recorded');
+  assert.equal(events.filter((entry) => entry.event === 'gpt_live_api_session_requested').length, 0);
+  assert.equal(events.filter((entry) => entry.event === 'gpt_live_api_session_failed').length, 0);
+  assert.equal(events.filter((entry) => entry.event === 'gpt_live_api_session_denied').length, 1);
+  // Back on Local Live: the paid session is still refused without an exchange.
   writeFileSync(paths.file, JSON.stringify({ mode: 'local_live', gpt_live_api: { enabled: true } }));
-  writeFileSync(paths.usageFile, '{}');
-  const off = await bridge.request(path, { method: 'POST', token: write, body: { sdp: OFFER, billing: 'api' } });
+  const off = await bridge.request(path, { method: 'POST', token, body: { sdp: OFFER, billing: 'api' } });
   assert.equal(off.status, 403);
-  assert.equal(calls.length, 3);
+  assert.equal(off.body.error.code, 'gpt_live_api_unavailable');
+  assert.equal(calls.length, 0);
 });
 
 async function gptLiveBridge(t, { exchange, dailyCalls = 20, log = null } = {}) {
@@ -282,111 +283,37 @@ async function gptLiveBridge(t, { exchange, dailyCalls = 20, log = null } = {}) 
   return { bridge, paths, token, path, post };
 }
 
-test('GPT Live API 429: quota and rate-limit reasons keep 429 and roll back the slot', async (t) => {
-  const events = [];
-  let reply = { ok: false, answered: false, status: 429, code: 'http_429', reasonCode: 'insufficient_quota',
-    message: 'OpenAI APIの残高不足または利用上限に達しています（HTTP 429）。' };
-  const { paths, post } = await gptLiveBridge(t, { exchange: async () => reply, log: (entry) => events.push(entry) });
-
-  // a) insufficient_quota
-  let res = await post();
-  assert.equal(res.status, 429);
-  assert.equal(res.body.error.code, 'gpt_live_api_quota');
-  assert.equal(res.body.error.retryable, false);
-  assert.equal(res.body.error.details.reasonCode, 'insufficient_quota');
-  assert.match(res.body.error.message, /No other voice path was used/);
-  assert.equal(JSON.parse(readFileSync(paths.usageFile, 'utf8')).calls, 0, 'usage rolled back');
-
-  // b) billing_hard_limit_reached
-  reply = { ...reply, reasonCode: 'billing_hard_limit_reached' };
-  res = await post();
-  assert.equal(res.status, 429);
-  assert.equal(res.body.error.code, 'gpt_live_api_quota');
-  assert.equal(res.body.error.retryable, false);
-  assert.equal(res.body.error.details.reasonCode, 'billing_hard_limit_reached');
-
-  // c) rate_limit_exceeded
-  reply = { ...reply, reasonCode: 'rate_limit_exceeded' };
-  res = await post();
-  assert.equal(res.status, 429);
-  assert.equal(res.body.error.code, 'gpt_live_api_rate_limited');
-  assert.equal(res.body.error.retryable, false);
-  assert.equal(res.body.error.details.reasonCode, 'rate_limit_exceeded');
-  assert.match(res.body.error.message, /No other voice path was used/);
-
-  const warns = events.filter((entry) => entry.event === 'gpt_live_api_session_failed');
-  assert.deepEqual(warns.map((w) => [w.reasonCode, w.bridgeCode]), [
-    ['insufficient_quota', 'gpt_live_api_quota'],
-    ['billing_hard_limit_reached', 'gpt_live_api_quota'],
-    ['rate_limit_exceeded', 'gpt_live_api_rate_limited'],
-  ]);
+test('paid GPT Live session is denied even when the subscription mode is selected without any API key reference', async (t) => {
+  const paths = files(t);
+  writeFileSync(paths.file, JSON.stringify({ mode: 'gpt_live_api' }));
+  const calls = [];
+  const bridge = await startBridge({ calls: { ...paths, exchange: async (request) => { calls.push(request); return { ok: true, answered: true, status: 201, sessionId: 'sess_123', sdp: ANSWER }; } } });
+  t.after(() => bridge.close());
+  const token = await bridge.token(['sessions:write', 'sessions:read']);
+  const engine = (await bridge.request(endpoint, { token })).body.data;
+  assert.equal(engine.mode, 'gpt_live_api');
+  assert.equal(engine.engine, null);
+  assert.equal(engine.engines.gpt_live_api.enabled, false);
+  const path = '/v1/calls/gpt-live/session?profile=laa-cto';
+  const denied = await bridge.request(path, { method: 'POST', token, body: { sdp: OFFER, billing: 'api' } });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.body.error.code, 'gpt_live_api_unavailable');
+  assert.equal(calls.length, 0);
+  assert.throws(() => readFileSync(paths.usageFile), /ENOENT/);
 });
 
-test('GPT Live API 429: unknown or sensitive reason codes are never echoed', async (t) => {
-  const events = [];
-  let reply = { ok: false, answered: false, status: 429, code: 'http_429', reasonCode: 'org-secret-12345',
-    message: 'OpenAI APIの利用上限または残高不足です（HTTP 429）。' };
-  const { post } = await gptLiveBridge(t, { exchange: async () => reply, log: (entry) => events.push(entry) });
-  for (const secret of ['org-secret-12345', 'sk-test']) {
-    reply = { ...reply, reasonCode: secret };
-    const res = await post();
-    assert.equal(res.status, 429);
-    assert.equal(res.body.error.code, 'gpt_live_api_quota');
-    assert.equal(res.body.error.retryable, false);
-    assert.equal(res.body.error.details, undefined);
-    assert.doesNotMatch(JSON.stringify(res.body), new RegExp(secret));
-  }
-  const warns = events.filter((entry) => entry.event === 'gpt_live_api_session_failed');
-  assert.equal(warns.length, 2);
-  for (const warn of warns) assert.equal(warn.reasonCode, null);
-  assert.doesNotMatch(JSON.stringify(events), /org-secret-12345|sk-test/);
-});
-
-test('GPT Live API upstream 401 is a 502, never the Bridge device-auth 401', async (t) => {
-  const events = [];
-  const reply = { ok: false, answered: false, status: 401, code: 'http_401', reasonCode: 'invalid_api_key',
-    message: 'OpenAIがAPIキーを拒否しました（HTTP 401）。' };
-  const { post } = await gptLiveBridge(t, { exchange: async () => reply, log: (entry) => events.push(entry) });
-  const res = await post();
-  assert.equal(res.status, 502);
-  assert.equal(res.body.error.code, 'gpt_live_api_failed');
-  assert.equal(res.body.error.retryable, false);
-  assert.equal(res.body.error.details.reasonCode, 'invalid_api_key');
-  assert.match(res.body.error.message, /No other voice path was used/);
-  const warn = events.find((entry) => entry.event === 'gpt_live_api_session_failed');
-  assert.equal(warn.status, 401);
-  assert.equal(warn.bridgeCode, 'gpt_live_api_failed');
-});
-
-test('GPT Live API: a client abort during the exchange logs the real 429 status, not 200', async (t) => {
-  const events = [];
-  let release;
-  const gate = new Promise((resolve) => { release = resolve; });
-  let entered;
-  const started = new Promise((resolve) => { entered = resolve; });
-  const exchange = async () => {
-    entered();
-    await gate;
-    return { ok: false, answered: false, status: 429, code: 'http_429', reasonCode: 'insufficient_quota',
-      message: 'OpenAI APIの残高不足または利用上限に達しています（HTTP 429）。' };
-  };
-  const { bridge, path, token } = await gptLiveBridge(t, { exchange, log: (entry) => events.push(entry) });
-  const controller = new AbortController();
-  const pending = bridge.request(path, { method: 'POST', token, body: { sdp: OFFER, billing: 'api' }, signal: controller.signal });
-  await started;
-  controller.abort();
-  await pending.catch(() => {});
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  release();
-  const deadline = Date.now() + 2000;
-  let info;
-  while (Date.now() < deadline) {
-    info = events.find((entry) => entry.level === 'info' && entry.path === '/v1/calls/gpt-live/session');
-    if (info) break;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.ok(info, 'request logged');
-  assert.equal(info.status, 429);
-  assert.equal(info.code, 'gpt_live_api_quota');
-  assert.equal(info.clientClosed, true);
+test('classifyGptLiveApiFailure keeps only safe reason codes and never echoes secrets', () => {
+  const quota = classifyGptLiveApiFailure({ status: 429, reasonCode: 'insufficient_quota', message: 'x' });
+  assert.equal(quota.status, 429);
+  assert.equal(quota.code, 'gpt_live_api_quota');
+  assert.equal(quota.details.reasonCode, 'insufficient_quota');
+  const unknown = classifyGptLiveApiFailure({ status: 429, reasonCode: 'org-secret-12345', message: 'x' });
+  assert.equal(unknown.status, 429);
+  assert.equal(unknown.code, 'gpt_live_api_quota');
+  assert.equal(unknown.details, undefined);
+  assert.doesNotMatch(JSON.stringify(unknown), /org-secret-12345/);
+  const upstream = classifyGptLiveApiFailure({ status: 401, reasonCode: 'invalid_api_key', message: 'OpenAIがAPIキーを拒否しました（HTTP 401）。' });
+  assert.equal(upstream.status, 502);
+  assert.equal(upstream.code, 'gpt_live_api_failed');
+  assert.equal(upstream.details.reasonCode, 'invalid_api_key');
 });

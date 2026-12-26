@@ -569,6 +569,34 @@ struct GPTLiveVoice: Equatable, Identifiable {
     var label: String { "\(name.prefix(1).uppercased())\(name.dropFirst()) · \(style)" }
 }
 
+#if LAA_BUILD
+/// The GPT-Live subscription voice shared by every LAA staff call.
+/// One selection for all staff, kept across restarts; juniper until changed.
+enum LAAStaffGPTLiveVoice {
+    static let defaultsKey = "laa.staffCall.gptLiveVoice"
+    static let defaultVoice = "juniper"
+
+    /// The nine voices GPT-Live offers on the ChatGPT subscription.
+    static var names: [String] { GPTLiveVoice.all.map(\.name) }
+
+    /// A stored name this build doesn't list (or nothing stored) is juniper.
+    static func resolved(_ stored: String?) -> String {
+        guard let stored, names.contains(stored) else { return defaultVoice }
+        return stored
+    }
+
+    static func stored(in defaults: UserDefaults) -> String {
+        resolved(defaults.string(forKey: defaultsKey))
+    }
+
+    /// Saves one of the nine voices; anything else is ignored.
+    static func save(_ voice: String, in defaults: UserDefaults) {
+        guard names.contains(voice) else { return }
+        defaults.set(voice, forKey: defaultsKey)
+    }
+}
+#endif
+
 /// What a Gemini Live session actually searches with.
 enum GeminiLiveSearchSource: Equatable {
     case hermes

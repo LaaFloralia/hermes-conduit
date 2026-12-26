@@ -817,7 +817,18 @@ async function buildColab({ colabRes, retainedUltra2, liveRead, llmRuntime, nowM
     const account = accounts[id];
     const ms = toMs(account?.updatedAt);
     const fresh = Boolean(account) && ms !== null && nowMs - ms <= COLAB_STALE_MS;
-    if (!fresh) return { id, active: null, limit: null, balance: null, rate: null, fresh: false };
+    if (!fresh) {
+      return {
+        id,
+        active: null,
+        limit: null,
+        balance: null,
+        rate: null,
+        fresh: false,
+        updatedAt: account?.updatedAt ?? null,
+        lastBalance: typeof account?.balance === 'number' ? account.balance : null,
+      };
+    }
     return {
       id,
       active: Number.isInteger(account.active) ? account.active : null,

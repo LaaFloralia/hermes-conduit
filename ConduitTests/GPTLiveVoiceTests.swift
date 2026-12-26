@@ -2082,6 +2082,18 @@ extension AppStateVoiceCapabilityTests {
 
     func testGPTLiveVoiceChoiceIsSavedAndClearedByServerDefault() {
         let appState = makeGPTLiveAppState()
+        #if LAA_BUILD
+        XCTAssertEqual(appState.gptLiveVoice, "juniper", "Unset is juniper")
+        appState.setGPTLiveVoice("ember")
+        XCTAssertEqual(appState.gptLiveVoice, "ember")
+        // A name this build doesn't list is ignored.
+        appState.setGPTLiveVoice("newvoice")
+        XCTAssertEqual(appState.gptLiveVoice, "ember")
+        appState.setGPTLiveVoice("")
+        XCTAssertEqual(appState.gptLiveVoice, "juniper", "Clearing returns to juniper")
+        appState.setGPTLiveVoice(nil)
+        XCTAssertEqual(appState.gptLiveVoice, "juniper")
+        #else
         XCTAssertNil(appState.gptLiveVoice)
         appState.setGPTLiveVoice("ember")
         XCTAssertEqual(appState.gptLiveVoice, "ember")
@@ -2092,6 +2104,7 @@ extension AppStateVoiceCapabilityTests {
         XCTAssertNil(appState.gptLiveVoice, "Server default clears the choice")
         appState.setGPTLiveVoice(nil)
         XCTAssertNil(appState.gptLiveVoice)
+        #endif
     }
 
     func testGPTLiveAndGeminiLiveAreNeverOnTogether() {
