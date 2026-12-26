@@ -290,6 +290,29 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         attachText("screen-\(tag)", "appFrame=\(frame);pixels=\(size?.width ?? -1)x\(size?.height ?? -1)")
     }
 
+    /// Prove that a nonempty row crosses into the title rather than inferring
+    /// scroll-through from the disappearance of the last message alone.
+    private func scrollUnder(_ control: XCUIElement, in app: XCUIApplication, tag: String) {
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "長い会話の"))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+        func drag(_ distance: CGFloat) {
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        for _ in 0..<3 { drag(237) }
+        let boundary = control.frame.maxY
+        for attempt in 0..<6 {
+            if let frame = rows.allElementsBoundByIndex.map(\.frame).first(where: {
+                $0.minY < boundary - 2 && $0.maxY > boundary + 2 && $0.height < app.frame.height / 2
+            }) {
+                attachText("\(tag)-underlap", "row=\(frame);control=\(control.frame)")
+                return
+            }
+            if attempt < 5 { drag(37) }
+        }
+        XCTFail("\(tag): no message spans the bottom edge of the header")
+    }
+
     /// The same long transcript renders behind employee and All Staff chrome.
     /// Use screen coordinates to exercise the real hit target, not an AX action.
     func testScrollingChatTopEdge390() {
@@ -301,7 +324,8 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                     let extra = staff ? ["-LAA_FIXTURE_ALL_STAFF_CHROME", "-LAA_FIXTURE_CALLABLE"]
                                       : ["-LAA_FIXTURE_PROFILE", "laa-cto"]
                     let app = launchChatFixture(fixture: "long", kind: photo ? "photo" : "paper",
-                                                photo: photo ? "busy" : nil, dark: dark, extra: extra)
+                                                photo: photo ? "busy" : nil, dark: dark,
+                                                extra: extra + ["-LAA_FIXTURE_RUNTIME", "gpt-6.3-astra,openai,high,fast"])
                     defer { app.terminate() }
                     let header = app.buttons[staff ? "laa.group.header" : "laa.employee.header"].firstMatch
                     XCTAssertTrue(header.waitForExistence(timeout: 10), tag)
@@ -313,11 +337,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                     let last = transcript.descendants(matching: .any)
                         .matching(NSPredicate(format: "label CONTAINS %@", "長い会話の24件目")).firstMatch
                     XCTAssertTrue(last.waitForExistence(timeout: 10), tag)
-                    let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
-                    for _ in 0..<3 {
-                        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 277)),
-                                    withVelocity: .slow, thenHoldForDuration: 0.3)
-                    }
+                    scrollUnder(header, in: app, tag: tag)
                     XCTAssertFalse(last.exists && app.frame.intersects(last.frame), tag)
                     XCTAssertTrue(app.buttons.matching(identifier: "chat.message.copy").allElementsBoundByIndex
                         .contains { $0.isHittable }, tag)
@@ -379,9 +399,9 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         attachCrop(app, element, "ios-work-multidigit-\(tag)-\(ref)-crop")
     }
 
-    private func launchReconnectFixture(state: String, dark: Bool = false) -> XCUIApplication {
+    private func launchReconnectFixture(state: String, dark: Bool = false, fixture: String = "owner-fix") -> XCUIApplication {
         let app = launchChatFixture(
-            fixture: "owner-fix",
+            fixture: fixture,
             dark: dark,
             extra: ["-LAA_FIXTURE_RECONNECT", state, "-LAA_CHAT_CAPTURE_WIDTH", "390"]
         )
@@ -392,7 +412,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
     }
 
     private func verifyRetry(dark: Bool, tag: String, dy: CGFloat? = nil) {
-        let app = launchReconnectFixture(state: "slow", dark: dark)
+        let app = launchReconnectFixture(state: "slow", dark: dark, fixture: dy == nil ? "owner-fix" : "long")
         defer { app.terminate() }
         let retry = app.buttons["laa.employee.header.retry"].firstMatch
         XCTAssertTrue(retry.waitForExistence(timeout: 10), "Slow reconnect must expose header Retry button")
@@ -403,6 +423,8 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         XCTAssertEqual(hook.label, "Macの応答が遅れています")
         checkReadout(app, "\(tag)-before", equals: "path=up;repair=0;manual=1;calls=0;preserve=0")
         if let dy {
+            scrollUnder(retry, in: app, tag: tag)
+            captureReconnect(app, "ios-reconnect-\(tag)-scrolled")
             let frame = retry.frame
             let point = retry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .withOffset(CGVector(dx: 0, dy: dy))

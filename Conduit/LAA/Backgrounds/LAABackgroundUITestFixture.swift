@@ -404,13 +404,14 @@ final class LAABackgroundFixture: ObservableObject {
                 app.handleStreamEvent(.sessionBusy(sessionId: conversationID, busy: false))
             }
         }
-        // What Hermes reports for the chat's running agent: "model,provider,effort".
+        // What Hermes reports for the chat's running agent: "model,provider,effort[,fast]".
         if let runtime = args.firstIndex(of: "-LAA_FIXTURE_RUNTIME").flatMap({ args.indices.contains($0 + 1) ? args[$0 + 1] : nil }) {
             let parts = runtime.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
             var info: [String: AnyCodable] = [:]
             if parts.count > 0 { info["model"] = .string(parts[0]) }
             if parts.count > 1 { info["provider"] = .string(parts[1]) }
             if parts.count > 2 { info["reasoning_effort"] = .string(parts[2]) }
+            if parts.count > 3, parts[3] == "fast" { info["fast"] = .bool(true) }
             app.handleStreamEvent(.sessionInfo(sessionId: conversationID, snapshot: SessionRuntimeSnapshot(object: info)))
         }
         // Hermes' model calls for the composer's pickers: "several" offers
