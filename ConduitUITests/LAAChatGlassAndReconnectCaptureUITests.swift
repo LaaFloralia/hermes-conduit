@@ -22,6 +22,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         photo: String? = "busy",
         bubble: String = "glass",
         dark: Bool = false,
+        screen: CGSize = CGSize(width: 390, height: 844),
         extra: [String] = []
     ) -> XCUIApplication {
         continueAfterFailure = false
@@ -49,7 +50,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = "http://127.0.0.1:1"
         app.launchInLab()
         XCTAssertTrue(app.staticTexts["fixture.capture.ready"].waitForExistence(timeout: 30))
-        assert390Screen(app, "chat-\(fixture)")
+        assertScreen(app, "chat-\(fixture)", size: screen)
         return app
     }
 
@@ -72,8 +73,41 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         if sessionsSegment.waitForExistence(timeout: 15) {
             sessionsSegment.tap()
         }
-        assert390Screen(app, "work-\(fixture)-\(theme)")
+        assertScreen(app, "work-\(fixture)-\(theme)", size: CGSize(width: 390, height: 844))
         return app
+    }
+
+    /// Exercise both header layouts. Compare the actual top-edge pixels of
+    /// each installed photo against the matching paper screen, not the editor.
+    func testWallpaperExtendsThroughStaffAndEmployeeHeaders() {
+        let screen = CGSize(width: 440, height: 956)
+        for dark in [false, true] {
+            for allStaff in [true, false] {
+                let staff = allStaff ? "all-staff" : "ada"
+                let theme = dark ? "dark" : "light"
+                let profile = allStaff ? ["-LAA_FIXTURE_ALL_STAFF_CHROME", "-LAA_FIXTURE_CALLABLE"]
+                                       : ["-LAA_FIXTURE_PROFILE", "laa-cto"]
+                for mode in ["paper", "photo", "midreply"] {
+                    let tag = "header-\(staff)-\(theme)-\(mode)"
+                    let extra = mode == "midreply" ? ["-LAA_FIXTURE_RECONNECT", "midreply"] : []
+                    let app = launchChatFixture(
+                        fixture: "owner-fix", kind: mode == "paper" ? "paper" : "photo",
+                        photo: mode == "paper" ? nil : "busy", dark: dark, screen: screen, extra: profile + extra
+                    )
+                    defer { app.terminate() }
+                    let header = app.buttons[allStaff ? "laa.group.header" : "laa.employee.header"].firstMatch
+                    XCTAssertTrue(header.waitForExistence(timeout: 12), tag)
+                    XCTAssertGreaterThan(header.frame.height, 0, tag)
+                    XCTAssertLessThan(header.frame.minY, screen.height / 3, tag)
+                    attachText(tag + "-frame", "frame=\(header.frame);label=\(header.label)")
+                    let time = Date().timeIntervalSince1970
+                    let png = app.screenshot().pngRepresentation
+                    XCTAssertEqual(pngPixelSize(png)?.width, 1320, tag)
+                    XCTAssertEqual(pngPixelSize(png)?.height, 2868, tag)
+                    keepPNG(png, name: tag, at: time)
+                }
+            }
+        }
     }
 
     // MARK: - 1. Set 1 busy photo + glass & Ada 5-button bar (including Read Aloud)
@@ -194,8 +228,8 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         return (width, height)
     }
 
-    /// Every launch must be a real 390pt portrait screen (1170x2532 @3x).
-    private func assert390Screen(_ app: XCUIApplication, _ tag: String) {
+    /// Require the selected physical portrait geometry at 3x, never a resized capture.
+    private func assertScreen(_ app: XCUIApplication, _ tag: String, size expected: CGSize) {
         binary = ""
         let marker = app.descendants(matching: .any)["fixture.capture.binary"].firstMatch
         XCTAssertTrue(marker.waitForExistence(timeout: 10), tag)
@@ -203,13 +237,13 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         XCTAssertNotNil(binary.range(of: "^exe=[0-9a-f]{64};debug=([0-9a-f]{64}|absent);bundle=.+;build=.+;launch=.+;sampled=.+;size=.+$", options: .regularExpression), tag)
         attachText("binary-\(tag)", binary)
         let frame = app.frame
-        XCTAssertEqual(frame.width, 390, accuracy: 0.5, "\(tag): app width must be 390pt")
-        XCTAssertEqual(frame.height, 844, accuracy: 0.5, "\(tag): app height must be 844pt")
+        XCTAssertEqual(frame.width, expected.width, accuracy: 0.5, tag)
+        XCTAssertEqual(frame.height, expected.height, accuracy: 0.5, tag)
         XCTAssertLessThan(frame.width, frame.height, "\(tag): screen must be portrait")
         let png = app.screenshot().pngRepresentation
         let size = pngPixelSize(png)
-        XCTAssertEqual(size?.width, 1170, "\(tag): screenshot pixel width must be 1170")
-        XCTAssertEqual(size?.height, 2532, "\(tag): screenshot pixel height must be 2532")
+        XCTAssertEqual(size?.width, Int(expected.width * 3), tag)
+        XCTAssertEqual(size?.height, Int(expected.height * 3), tag)
         attachText("screen-\(tag)", "appFrame=\(frame);pixels=\(size?.width ?? -1)x\(size?.height ?? -1)")
     }
 

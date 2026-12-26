@@ -437,6 +437,8 @@ struct ChatView: View {
     /// leak into (or churn) a measured fixture. Production never sets it
     /// (nil) and the preference decides exactly as before.
     var chatTextSizeOverride: ChatTextSize? = nil
+    // Standalone chats paint locally. V2 owns one canvas for the whole column.
+    var ownsConversationBackground = true
 
 #if LAA_BUILD
     /// The delegate agent whose live output is open, from the working pill.
@@ -580,7 +582,7 @@ struct ChatView: View {
         // thread, so rows above take their final height (#1238).
         .task { await TranscriptPictureMemory.loadKeptSizes() }
         .background(Color.clear)
-        .laaConversationBackground()
+        .laaConversationBackground(enabled: ownsConversationBackground)
 #if LAA_BUILD
         .environment(\.laaChatDesign, true)
 #endif

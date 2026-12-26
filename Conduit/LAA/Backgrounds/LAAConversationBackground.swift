@@ -807,7 +807,14 @@ private struct LAAToolbarGlass: ViewModifier {
     }
 }
 extension View {
-    func laaConversationBackground() -> some View { modifier(LAAConversationBackgroundModifier()) }
+    @ViewBuilder
+    func laaConversationBackground(enabled: Bool = true) -> some View {
+        if enabled {
+            modifier(LAAConversationBackgroundModifier())
+        } else {
+            self
+        }
+    }
     func laaConversationFeatures() -> some View { modifier(LAAConversationFeaturesModifier()) }
     func laaOpeningBackground(_ key: LAABackgroundKey?) -> some View {
         modifier(LAAConversationBackgroundModifier(opening: true, previewKey: key))
@@ -831,7 +838,7 @@ extension View {
 }
 #else
 extension View {
-    func laaConversationBackground() -> some View { self }
+    func laaConversationBackground(enabled: Bool = true) -> some View { self }
     func laaConversationFeatures() -> some View { self }
     func laaAssistantSurface() -> some View { self }
     func laaPhotoSupportingText() -> some View { self }

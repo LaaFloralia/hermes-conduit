@@ -103,7 +103,7 @@ struct V2ConversationScreen: View {
                 .environment(\.v2ComposerRests, true)
 #endif
         } else {
-            ChatView()
+            ChatView(ownsConversationBackground: false)
 #if LAA_BUILD
                 // Confine the transcript to its measured viewport, not the
                 // navigation or recovery row above it. Clipping alone does not
@@ -258,6 +258,12 @@ struct V2ConversationScreen: View {
                 // widens with the window, its text a size or more larger as
                 // it does; the backdrop still fills it.
                 .readableChatColumn()
+#if LAA_BUILD
+                // Keep the photo continuous behind the navigation bar, the
+                // employee header and the clipped transcript. GroupChatView
+                // already owns its own full-height canvas and room key.
+                .laaConversationBackground(enabled: appState.activeRoomSurface == nil)
+#endif
         }
     }
 
