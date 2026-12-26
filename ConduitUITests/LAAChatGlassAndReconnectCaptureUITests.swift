@@ -1,4 +1,6 @@
 #if LAA_BUILD
+import CryptoKit
+import UIKit
 import XCTest
 
 /// Authorized fixture-only iOS Simulator capture suite covering the Iris iOS
@@ -8,11 +10,10 @@ import XCTest
 /// Bridge surface labels). Runs strictly offline against loopback / in-memory
 /// fixtures (never real Bridge or credentials).
 final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
+    private var binary = ""
+
     private func capture(_ app: XCUIApplication, _ name: String) {
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = name
-        shot.lifetime = .keepAlways
-        add(shot)
+        captureReconnect(app, name)
     }
 
     private func launchChatFixture(
@@ -26,12 +27,14 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         var args = [
-            "-LAA_UI_TEST_BACKGROUND",
+            "-LAA_UI_TEST_BACKGROUND", "-LAA_FIXTURE_HASH_BINARY",
             "-LAA_V2_CHAT_FIXTURE", fixture,
             "-LAA_CAPTURE_SURFACE", "chat",
             "-LAA_CAPTURE_KIND", kind,
             "-LAA_CAPTURE_BUBBLE", bubble,
             "-LAA_FIXTURE_PUSH_CHAT",
+            "-LAA_UI_TEST_ISOLATED_BRIDGE",
+            "-LAA_UI_TEST_BRIDGE_OFFLINE",
             "-AppleLanguages", "(ja)",
             "-AppleLocale", "ja_JP",
         ]
@@ -43,8 +46,10 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         }
         args += extra
         app.launchArguments = args
+        app.launchEnvironment["LAA_BRIDGE_DEFAULT_ADDRESS"] = "http://127.0.0.1:1"
         app.launchInLab()
         XCTAssertTrue(app.staticTexts["fixture.capture.ready"].waitForExistence(timeout: 30))
+        assert390Screen(app, "chat-\(fixture)")
         return app
     }
 
@@ -52,7 +57,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = [
-            "-laa-tab", "work",
+            "-laa-tab", "work", "-LAA_FIXTURE_HASH_BINARY",
             "-laa-work-section", "sessions",
             "-LAA_UI_TEST_ISOLATED_BRIDGE",
             "-LAA_UI_TEST_BRIDGE_OFFLINE",
@@ -67,6 +72,7 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
         if sessionsSegment.waitForExistence(timeout: 15) {
             sessionsSegment.tap()
         }
+        assert390Screen(app, "work-\(fixture)-\(theme)")
         return app
     }
 
@@ -94,7 +100,9 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                 )
                 defer { app.terminate() }
                 XCTAssertTrue(app.buttons["chat.message.copy"].firstMatch.waitForExistence(timeout: 10))
-                XCTAssertTrue(app.buttons["chat.message.reply"].firstMatch.exists)
+                for action in ["reply", "read", "like", "handoff"] {
+                    XCTAssertTrue(app.buttons["chat.message.\(action)"].firstMatch.exists, action)
+                }
                 Thread.sleep(forTimeInterval: 1.0)
                 capture(app, "ios-set8-\(scheme)-ada-fullbar-steer")
             }
@@ -117,11 +125,180 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                     extra: ["-UIPreferredContentSizeCategoryName", size.category]
                 )
                 defer { app.terminate() }
+                // Keep the full matrix as negative evidence if one measurement fails.
+                // Every failed assertion still fails this selector.
+                continueAfterFailure = true
                 XCTAssertTrue(app.buttons["work.sessions.reviewer"].waitForExistence(timeout: 20))
                 Thread.sleep(forTimeInterval: 0.8)
+                XCTAssertTrue(binary.hasSuffix(";size=\(size.category)"), "Actual Dynamic Type: \(binary)")
                 capture(app, "ios-work-multidigit-\(theme)-\(size.tag)")
+                let tag = "\(theme)-\(size.tag)"
+                for (ref, count) in [("ses_fixture_s19", "11"), ("ses_fixture_s82", "20"),
+                                     ("ses_fixture_s18", "67"), ("ses_fixture_s349", "103")] {
+                    verifyMultidigitChild(app, ref: ref, count: count, tag: tag)
+                }
             }
         }
+    }
+
+    // MARK: - Reconnect readout / hook helpers
+
+    private func checkReadout(_ app: XCUIApplication, _ name: String, equals expected: String) {
+        let marker = app.staticTexts["fixture.capture.ready"]
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: marker)
+        let result = XCTWaiter.wait(for: [ready], timeout: 5)
+        let actual = marker.exists ? marker.value as? String : nil
+        attachText("readout-\(name)", actual ?? "missing")
+        XCTAssertEqual(result, .completed, "\(name): expected \(expected), got \(actual ?? "missing")")
+        XCTAssertEqual(actual, expected, name)
+    }
+
+    private func attachText(_ name: String, _ text: String) {
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// Hash the exact bytes retained by XCTest. Different hashes alone do not
+    /// establish different states (timestamps can change between launches).
+    @discardableResult
+    private func captureReconnect(_ app: XCUIApplication, _ name: String) -> String {
+        let shotTime = Date().timeIntervalSince1970
+        let png = app.screenshot().pngRepresentation
+        XCTAssertEqual(pngPixelSize(png)?.width, 1170)
+        XCTAssertEqual(pngPixelSize(png)?.height, 2532)
+        return keepPNG(png, name: name, at: shotTime)
+    }
+
+    @discardableResult
+    private func keepPNG(_ png: Data, name: String, at shotTime: TimeInterval) -> String {
+        XCTAssertFalse(png.isEmpty)
+        XCTAssertFalse(binary.isEmpty)
+        let digest = SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        attachText("\(name).sha256", "\(digest)  \(name).png")
+        attachText("\(name).binary", "\(binary);test=\(self.name);shot=\(name);captured=\(shotTime);png=\(digest)")
+        return digest
+    }
+
+    private func pngPixelSize(_ data: Data) -> (width: Int, height: Int)? {
+        guard data.count >= 24 else { return nil }
+        let bytes = [UInt8](data.prefix(24))
+        guard bytes[0] == 0x89, bytes[1] == 0x50, bytes[2] == 0x4E, bytes[3] == 0x47 else { return nil }
+        let width = (Int(bytes[16]) << 24) | (Int(bytes[17]) << 16) | (Int(bytes[18]) << 8) | Int(bytes[19])
+        let height = (Int(bytes[20]) << 24) | (Int(bytes[21]) << 16) | (Int(bytes[22]) << 8) | Int(bytes[23])
+        return (width, height)
+    }
+
+    /// Every launch must be a real 390pt portrait screen (1170x2532 @3x).
+    private func assert390Screen(_ app: XCUIApplication, _ tag: String) {
+        binary = ""
+        let marker = app.descendants(matching: .any)["fixture.capture.binary"].firstMatch
+        XCTAssertTrue(marker.waitForExistence(timeout: 10), tag)
+        binary = marker.label
+        XCTAssertNotNil(binary.range(of: "^exe=[0-9a-f]{64};debug=([0-9a-f]{64}|absent);bundle=.+;build=.+;launch=.+;sampled=.+;size=.+$", options: .regularExpression), tag)
+        attachText("binary-\(tag)", binary)
+        let frame = app.frame
+        XCTAssertEqual(frame.width, 390, accuracy: 0.5, "\(tag): app width must be 390pt")
+        XCTAssertEqual(frame.height, 844, accuracy: 0.5, "\(tag): app height must be 844pt")
+        XCTAssertLessThan(frame.width, frame.height, "\(tag): screen must be portrait")
+        let png = app.screenshot().pngRepresentation
+        let size = pngPixelSize(png)
+        XCTAssertEqual(size?.width, 1170, "\(tag): screenshot pixel width must be 1170")
+        XCTAssertEqual(size?.height, 2532, "\(tag): screenshot pixel height must be 2532")
+        attachText("screen-\(tag)", "appFrame=\(frame);pixels=\(size?.width ?? -1)x\(size?.height ?? -1)")
+    }
+
+    /// Crop the current screenshot to the control's frame for visual single-line checks.
+    private func attachCrop(_ app: XCUIApplication, _ element: XCUIElement, _ name: String) {
+        let frame = element.frame
+        XCTAssertTrue(app.frame.contains(frame), "\(name): clipped target")
+        let time = Date().timeIntervalSince1970
+        let screen = app.screenshot()
+        keepPNG(screen.pngRepresentation, name: name + "-context", at: time)
+        guard let image = screen.image.cgImage, image.width == 1170, image.height == 2532,
+              let crop = image.cropping(to: frame.offsetBy(dx: -app.frame.minX, dy: -app.frame.minY)
+                .applying(CGAffineTransform(scaleX: 3, y: 3)).integral),
+              let data = UIImage(cgImage: crop).pngData() else {
+            XCTFail("\(name): could not crop \(frame) from screenshot")
+            return
+        }
+        keepPNG(data, name: name, at: time)
+    }
+
+    private func verifyMultidigitChild(_ app: XCUIApplication, ref: String, count: String, tag: String) {
+        let element = app.descendants(matching: .any)["work.session.\(ref).children"].firstMatch
+        var swipes = 0
+        // A hittable center alone doesn't guarantee an unobscured crop:
+        // keep the entire control outside the floating top and bottom chrome.
+        let viewport = CGRect(x: app.frame.minX, y: app.frame.minY + app.frame.height * 0.22,
+                              width: app.frame.width, height: app.frame.height * 0.64)
+        while !(element.exists && element.isHittable && viewport.contains(element.frame)) && swipes < 12 {
+            let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+            let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.69))
+            if element.exists && element.frame.midY < app.frame.midY {
+                top.press(forDuration: 0.05, thenDragTo: bottom)
+            } else {
+                bottom.press(forDuration: 0.05, thenDragTo: top)
+            }
+            swipes += 1
+        }
+        XCTAssertTrue(element.waitForExistence(timeout: 5), "\(tag): \(ref) children control must exist")
+        XCTAssertTrue(element.isHittable, "\(tag): \(ref) children control must be hittable")
+        let frame = element.frame
+        XCTAssertGreaterThanOrEqual(frame.width, 44, "\(tag): \(ref) width must be >= 44pt")
+        XCTAssertGreaterThanOrEqual(frame.height, 44, "\(tag): \(ref) height must be >= 44pt")
+        let value = element.value as? String
+        XCTAssertEqual(value, count, "\(tag): \(ref) value must be \(count)")
+        attachText("multidigit-\(tag)-\(ref)",
+                   "frame=\(frame);label=\(element.label);value=\(value ?? "nil");swipes=\(swipes)")
+        attachCrop(app, element, "ios-work-multidigit-\(tag)-\(ref)-crop")
+    }
+
+    private func launchReconnectFixture(state: String, dark: Bool = false) -> XCUIApplication {
+        let app = launchChatFixture(
+            fixture: "owner-fix",
+            dark: dark,
+            extra: ["-LAA_FIXTURE_RECONNECT", state, "-LAA_CHAT_CAPTURE_WIDTH", "390"]
+        )
+        let surface = app.descendants(matching: .any)["fixture.reconnect.surface"].firstMatch
+        XCTAssertTrue(surface.waitForExistence(timeout: 5))
+        XCTAssertEqual(surface.label, "390-\(dark ? "dark" : "light")-photo-glass")
+        return app
+    }
+
+    private func verifyRetry(dark: Bool, tag: String, dy: CGFloat? = nil) {
+        let app = launchReconnectFixture(state: "slow", dark: dark)
+        defer { app.terminate() }
+        let retry = app.buttons["laa.employee.header.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 10), "Slow reconnect must expose header Retry button")
+        XCTAssertGreaterThanOrEqual(retry.frame.height, 44, "Header Retry hit target must be >= 44pt")
+        XCTAssertTrue(retry.isHittable, tag)
+        let hook = app.descendants(matching: .any)["laa.employee.header.connecting"].firstMatch
+        XCTAssertTrue(hook.waitForExistence(timeout: 5))
+        XCTAssertEqual(hook.label, "Macの応答が遅れています")
+        checkReadout(app, "\(tag)-before", equals: "path=up;repair=0;manual=1;calls=0;preserve=0")
+        if let dy {
+            let frame = retry.frame
+            let point = retry.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .withOffset(CGVector(dx: 0, dy: dy))
+            let target = point.screenPoint
+            attachText("coords-\(tag)", "frame=\(frame);target=\(target);dy=\(dy)")
+            XCTAssertTrue(frame.contains(target), tag)
+            XCTAssertEqual(target.x, frame.midX, accuracy: 0.5)
+            XCTAssertEqual(target.y, frame.midY + dy, accuracy: 0.5)
+            point.tap()
+        } else {
+            captureReconnect(app, "ios-reconnect-\(tag)-retry-glass")
+            retry.tap()
+        }
+        let dismissed = retry.waitForNonExistence(timeout: 5)
+        checkReadout(app, "\(tag)-after", equals: "path=up;repair=0;manual=0;calls=1;preserve=1")
+        XCTAssertTrue(dismissed, "\(tag): tapping Retry must dismiss the manual Retry button within 5s")
     }
 
     // MARK: - 3. Chat reconnect states + 44pt header Retry target (req_8a46d2e0247c)
@@ -132,49 +309,91 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
             let scheme = dark ? "dark" : "light"
 
             do {
-                let app = launchChatFixture(
-                    fixture: "owner-fix",
-                    dark: dark,
-                    extra: ["-LAA_FIXTURE_RECONNECT", "reconnecting"]
-                )
+                let app = launchReconnectFixture(state: "reconnecting", dark: dark)
                 defer { app.terminate() }
                 Thread.sleep(forTimeInterval: 1.2)
                 XCTAssertFalse(app.buttons["laa.employee.header.retry"].exists,
                                "Reconnecting state must not expose manual Retry button")
-                capture(app, "ios-reconnect-\(scheme)-reconnecting-glass")
+                captureReconnect(app, "ios-reconnect-\(scheme)-reconnecting-glass")
             }
 
-            do {
-                let app = launchChatFixture(
-                    fixture: "owner-fix",
-                    dark: dark,
-                    extra: ["-LAA_FIXTURE_RECONNECT", "slow"]
-                )
-                defer { app.terminate() }
-                let retry = app.buttons["laa.employee.header.retry"].firstMatch
-                XCTAssertTrue(retry.waitForExistence(timeout: 10), "Slow reconnect must expose header Retry button")
-                XCTAssertGreaterThanOrEqual(retry.frame.height, 44, "Header Retry hit target must be >= 44pt")
-                capture(app, "ios-reconnect-\(scheme)-slow-retry-glass")
-                retry.tap()
-                XCTAssertTrue(retry.waitForNonExistence(timeout: 5),
-                              "Tapping Retry must dismiss the manual Retry button within 5s")
-            }
+            verifyRetry(dark: dark, tag: "\(scheme)-slow")
         }
 
+        // R3's vertical offsets were measured in Catalyst points (0.77 per UIKit point).
+        // Each tap needs a fresh launch: the previous tap should have removed Retry.
+        let edge: CGFloat = 16.3 / 0.77
+        verifyRetry(dark: false, tag: "light-slow-center", dy: 0)
+        verifyRetry(dark: false, tag: "light-slow-above", dy: -edge)
+        verifyRetry(dark: false, tag: "light-slow-below", dy: edge)
+
         // Offline, Sign-in, Repair, and Mid-reply (no Working badge while disconnected)
-        for state in ["offline", "signin", "repair", "midreply"] {
-            let app = launchChatFixture(
-                fixture: "owner-fix",
-                dark: false,
-                extra: ["-LAA_FIXTURE_RECONNECT", state]
-            )
+        var hashes: [String: String] = [:]
+        for dark in [false, true] {
+            let scheme = dark ? "dark" : "light"
+            for state in ["offline", "signin", "repair", "midreply"] {
+                hashes[state] = verifyRecoveryState(state, scheme: scheme, dark: dark)
+            }
+            XCTAssertNotEqual(hashes["offline"], hashes["repair"], "Duplicate offline/repair captures")
+        }
+    }
+
+    private func verifyRecoveryState(_ state: String, scheme: String, dark: Bool) -> String {
+            let app = launchReconnectFixture(state: state, dark: dark)
             defer { app.terminate() }
             Thread.sleep(forTimeInterval: 1.0)
-            if state == "midreply" {
+            let retry = app.buttons["laa.employee.header.retry"].firstMatch
+            let repair = app.buttons["composer.repair-connection"].firstMatch
+            let hook = app.descendants(matching: .any)["laa.employee.header.connecting"].firstMatch
+            let tag = "\(scheme)-\(state)"
+            switch state {
+            case "offline":
+                checkReadout(app, tag, equals: "path=down;repair=0;manual=0;calls=0;preserve=0")
+                XCTAssertEqual(hook.label, "オフラインです")
+                XCTAssertFalse(retry.exists, "Offline must not expose manual Retry")
+                XCTAssertFalse(repair.exists, "Offline must not expose composer repair")
+            case "repair":
+                checkReadout(app, tag, equals: "path=up;repair=1;manual=1;calls=0;preserve=0")
+                XCTAssertEqual(hook.label, "接続を修復してください")
+                XCTAssertTrue(retry.waitForExistence(timeout: 5), "Repair must expose header Retry")
+                XCTAssertTrue(repair.waitForExistence(timeout: 5), "Repair must expose composer repair")
+                XCTAssertTrue(repair.isHittable)
+                XCTAssertTrue(retry.isHittable)
+                attachText("controls-\(tag)", "secondary=\(retry.frame);primary=\(repair.frame)")
+            case "signin":
+                XCTAssertEqual(hook.label, "再ログインが必要です")
+                XCTAssertTrue(retry.isHittable)
+                attachText("controls-\(tag)", "login=\(retry.frame)")
+            case "midreply":
                 XCTAssertFalse(app.descendants(matching: .any)["chat.working"].firstMatch.exists,
                                "Disconnected mid-reply must not claim Working")
+            default:
+                break
             }
-            capture(app, "ios-reconnect-light-\(state)-glass")
+            return captureReconnect(app, "ios-reconnect-\(tag)-glass")
+    }
+
+    func testCaptureRunningToolAfterFixtureReconnect() {
+        for dark in [false, true] {
+            let tag = dark ? "dark" : "light"
+            let app = launchReconnectFixture(state: "resume-tool", dark: dark)
+            defer { app.terminate() }
+            let activity = app.descendants(matching: .any)["chat.working"].firstMatch
+            let retry = app.buttons["laa.employee.header.retry"].firstMatch
+            XCTAssertTrue(retry.waitForExistence(timeout: 10))
+            checkReadout(app, tag + "-tool-before", equals: "path=up;repair=0;manual=1;calls=0;preserve=0;running=0;readFile=1")
+            XCTAssertFalse(activity.exists)
+            capture(app, "ios-tool-\(tag)-before")
+            attachText("tool-\(tag)-retry", "frame=\(retry.frame);hittable=\(retry.isHittable)")
+            XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+            XCTAssertTrue(retry.isHittable)
+            retry.tap()
+            checkReadout(app, tag + "-tool-resumed", equals: "path=up;repair=0;manual=0;calls=1;preserve=1;running=1;readFile=1")
+            XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+            XCTAssertTrue(activity.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.frame.intersects(activity.frame))
+            attachText("tool-\(tag)-visible", "frame=\(activity.frame);label=\(activity.label)")
+            capture(app, "ios-tool-\(tag)-resumed")
         }
     }
 
@@ -202,6 +421,18 @@ final class LAAChatGlassAndReconnectCaptureUITests: XCTestCase {
                 .waitForExistence(timeout: 5)
             XCTAssertTrue(hasSurfaceLabel, "S357 review card must render translated Bridge surface labels")
             capture(app, "ios-s357-detail-surfaces-\(theme)")
+
+            // Keep the anchored view above, then inspect the lower edge of the
+            // actual scroll viewport. Never tap Reconnect or contact the Bridge.
+            let reconnect = app.buttons["Reconnect"].firstMatch
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.68))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.38))
+            start.press(forDuration: 0.05, thenDragTo: end)
+            capture(app, "ios-s357-detail-bottom-\(theme)")
+            if reconnect.exists {
+                attachText("s357-\(theme)-reconnect", "frame=\(reconnect.frame);hittable=\(reconnect.isHittable)")
+                XCTAssertTrue(reconnect.isHittable, "The failure action must clear the composer")
+            }
         }
     }
 }

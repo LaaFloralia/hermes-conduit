@@ -1085,13 +1085,18 @@ struct LAAWorkChildDisclosure: View {
 
     /// The trailing column the phone list keeps for its largest child count, so
     /// every row's short number lines up: 8 + 8 padding, 4 gap, 16 chevron and
-    /// 8 clearance, plus the digits. Callers scale `digit` with footnote text.
+    /// 10 clearance, plus the digits. Callers scale `digit` with footnote text.
     static func phoneGutter(maxCount: Int, digit: CGFloat = 8.2) -> CGFloat {
         let scale = LAAType.platformScale
-        return maxCount > 0 ? (28 + 16 * scale) + CGFloat(String(maxCount).count) * digit * scale : 0
+        return maxCount > 0 ? (30 + 16 * scale) + CGFloat(String(maxCount).count) * digit * scale : 0
     }
 
+    /// The smallest hit target the disclosure keeps on either axis. Slightly
+    /// over 44 pt so floating-point layout cannot round it down to 44.
+    static let minimumHitTarget: CGFloat = 46
+
     var body: some View {
+        let hitMin = max(Self.minimumHitTarget, LAASpacing.minimumTouchTarget)
         Button(action: toggle) {
             HStack(spacing: LAASpacing.x1) {
                 Text(verbatim: "\(count)").laaTextStyle(.secondary).foregroundStyle(LAAColor.secondaryText)
@@ -1110,8 +1115,7 @@ struct LAAWorkChildDisclosure: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, LAASpacing.x2)
-            .frame(minWidth: max(minWidth, LAASpacing.minimumTouchTarget),
-                   minHeight: max(44, LAASpacing.minimumTouchTarget), alignment: .trailing)
+            .frame(minWidth: max(minWidth, hitMin), minHeight: hitMin, alignment: .trailing)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -433,11 +433,11 @@ struct LAAWorkSessionDetail: View {
         stopKey.flatMap { LAAWorkDrafts.unknownPending(drafts, key: $0) }
     }
 
-    /// The page with its bars. Apart from `body` so the compiler checks the
-    /// two halves of the modifier chain separately (it timed out on one).
-    private var chrome: some View {
-        let currentTurn = session.map { workTurn($0) }
-        return ZStack {
+    /// A safe-area inset changes the scroll limits but still permits the
+    /// review and connection error to paint under the translucent composer.
+    /// Keep selection and the scroll geometry in the actual reading viewport.
+    private var readingViewport: some View {
+        ZStack {
             LAAColor.background.ignoresSafeArea()
             if #available(iOS 18.0, *) {
                 LAAWorkPositionedScroll(request: scrollRequest, onGeometry: handleGeometry,
@@ -468,22 +468,40 @@ struct LAAWorkSessionDetail: View {
                 .onAppear { screenWidth = proxy.size.width }
                 .onChange(of: proxy.size.width) { _, width in screenWidth = width }
         })
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+    }
+
+    private var chrome: some View {
+        let currentTurn = session.map { workTurn($0) }
+        return VStack(spacing: 0) {
+            readingViewport
+                .frame(maxHeight: .infinity)
+                .clipped()
             if let session {
                 // Only active/relevant subagents float at bottom-center above the
                 // composer; the running turn's thinking indicator sits in the top header.
+                let floatingRow = LAAWorkingControlMetrics.floatingRowHeight(
+                    children: currentTurn?.composer?.children.count ?? 0,
+                    typeSize: typeSize,
+                    showsPill: currentTurn?.composer != nil,
+                    showsJump: showsJump)
                 LAAWorkingCluster(status: currentTurn?.composer, showsJump: showsJump,
                                   jump: returnToEnd, openChildren: openChildren, identifier: "work.working") {
                     followUp(session)
                 }
+                    // The pill and jump button are an overlay above the composer;
+                    // reserve their row in the stack so the transcript's
+                    // last rows never sit under them.
+                    .padding(.top, floatingRow > 0 ? floatingRow + LAAWorkingControlMetrics.gapAboveComposer : 0)
                     .padding(.horizontal, LAASpacing.horizontal).padding(.vertical, LAASpace.s8)
                     // The Mac window's rounded bottom edge: the field's last
                     // row keeps clear of it rather than resting on it.
                     .padding(.bottom, laaDesktop ? LAASpacing.x2 : 0)
                     .frame(maxWidth: laaDesktop ? LAADesktopMetrics.readingWidth : 720)
                     .frame(maxWidth: .infinity)
+                    .layoutPriority(1)
             }
         }
+        .background(LAAColor.background.ignoresSafeArea())
         .v2EdgeBar(.top) { sessionHeading(turn: currentTurn) }
         .navigationTitle(Text(verbatim: session == nil && onSession == nil ? LAACopy.WorkTab.sessions : ""))
         .tint(LAAColor.link)
@@ -831,10 +849,10 @@ struct LAAWorkSessionDetail: View {
             }
             .accessibilityIdentifier(historyReady ? "work.session.history.ready" : "work.session.history.loading")
             .environment(\.chatRowDisclosure, rowDisclosure)
-            // The end of the page, outside the lazy transcript. Keeps the bottom
-            // subagent pill's room and margin flush with `bottom-end` without
-            // leaving phantom room while only the top header thinking row runs.
-            Color.clear.frame(height: (session.map(workTurn)?.bottomRoom(typeSize: typeSize) ?? 1) + LAASpacing.x4).id("bottom-end")
+            // The end of the page, outside the lazy transcript. The stack
+            // already reserves the composer and its floating row, so this
+            // only keeps the page's bottom margin flush with `bottom-end`.
+            Color.clear.frame(height: LAASpacing.x4).id("bottom-end")
                 .onAppear {
                     if #unavailable(iOS 18.0) {
                         scrollController.state.legacySentinelChanged(visible: true)

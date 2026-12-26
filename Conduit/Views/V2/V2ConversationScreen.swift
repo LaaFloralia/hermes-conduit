@@ -10,6 +10,7 @@
 //
 
 import SwiftUI
+import LAAKit
 
 private struct V2ComposerRestsKey: EnvironmentKey {
     static let defaultValue = false
@@ -103,6 +104,13 @@ struct V2ConversationScreen: View {
 #endif
         } else {
             ChatView()
+#if LAA_BUILD
+                // Confine the transcript to its measured viewport, not the
+                // navigation or recovery row above it. Clipping alone does not
+                // constrain the hit region of a scrolled message's controls.
+                .contentShape(Rectangle())
+                .clipped()
+#endif
                 .environment(\.v2ComposerRests, true)
         }
     }
@@ -191,7 +199,10 @@ struct V2ConversationScreen: View {
 
 #if LAA_BUILD
     private var separatesEmployeeHeader: Bool {
-        LAAConversationHeaderLayout.separateRow(compact: dynamicTypeSize.isAccessibilitySize, desktop: laaDesktop)
+        // A scrolling safeAreaBar can put live transcript rows in front of
+        // Retry. Give recovery and the resumed activity a measured row instead.
+        !appState.isConnected || appState.isBusy
+            || LAAConversationHeaderLayout.separateRow(compact: dynamicTypeSize.isAccessibilitySize, desktop: laaDesktop)
     }
 
     private var employeeHeader: some View {
@@ -207,11 +218,11 @@ struct V2ConversationScreen: View {
             V2Backdrop(glowProfile: appState.activeRoomSurface == nil ? appState.conversationIdentityProfile : nil)
             VStack(spacing: 0) {
 #if LAA_BUILD
-                // At accessibility text sizes and on a Mac the heading takes
-                // its own row, so a tall heading never hides the newest
-                // message (2026-11-26 capture findings 5 and 12).
                 if separatesEmployeeHeader, appState.activeRoomSurface == nil {
-                    employeeHeader.layoutPriority(1)
+                    employeeHeader
+                        .padding(.bottom, LAASpace.s8)
+                        .layoutPriority(1)
+                        .zIndex(1)
                 }
 #endif
                 conversation

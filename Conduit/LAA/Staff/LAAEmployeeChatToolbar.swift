@@ -100,14 +100,18 @@ struct LAAEmployeeConversationHeader: View {
     /// Quiet, 接続中… after half a second, the reason after ten (D-25).
     private var phase: LAAConnectionWait.Phase {
         if sameCall { return .quiet }
+        // Loss of the network path isn't a slow handshake. Don't wait for
+        // a reconnect timer that cannot start until the path returns.
+        if !appState.isConnected && !appState.networkPathUsable {
+            return .stalled(LAAConnectionWait.offline)
+        }
         if appState.laaOffersManualReconnect {
             return .stalled(appState.laaConnectionStallReason)
         }
         return LAAConnectionWait.phase(connectingTarget, scope: connectingScope, fired: connectingFired,
                                        stalled: connectingStalled, reason: appState.laaConnectionStallReason)
     }
-    /// Only a reconnect actually under way says so; a quiet return, a
-    /// connected chat and an idle, offline one say nothing (D-15).
+    /// A quick reconnect on a usable path still stays quiet (D-15).
     private var connectingTarget: String {
         appState.isConnected || appState.hidesBriefReconnect || !appState.isRecoveringConnection
             ? "" : LAAConnectionWait.connecting
@@ -145,7 +149,7 @@ struct LAAEmployeeConversationHeader: View {
             header
             // The reason alone while the retries run: a tap would only drop
             // the attempt under way.
-            if !sameCall, appState.laaOffersManualReconnect {
+            if !sameCall, appState.networkPathUsable, appState.laaOffersManualReconnect {
                 Button {
                     retries &+= 1
                     Task { await appState.reconnect() }
@@ -156,7 +160,14 @@ struct LAAEmployeeConversationHeader: View {
                         LAASymbol(LAAConnectionWait.manualActionSymbol(needsSignIn: appState.signInRequiredForReconnect))
                     }
                     Group {
-                        if bubble == .glass {
+                        if appState.showsConnectionRepair && !appState.signInRequiredForReconnect {
+                            // Repair is the primary action in the composer. Keep
+                            // a plain secondary retry, not two competing pills.
+                            Text(verbatim: "修復せずに再試行")
+                                .font(.footnote)
+                                .foregroundStyle(LAAColor.secondaryText)
+                                .laaPhotoSupportingText()
+                        } else if bubble == .glass {
                             label
                                 .foregroundStyle(LAAColor.text)
                                 .padding(.horizontal, LAASpace.s12)
@@ -167,7 +178,7 @@ struct LAAEmployeeConversationHeader: View {
                                 .laaPhotoSupportingText()
                         }
                     }
-                    .frame(minHeight: LAAMessageActionMetrics.hit)
+                    .frame(minHeight: LAAMessageActionMetrics.hit + LAASpace.s4)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -256,6 +267,7 @@ enum LAAConnectionWait {
 
     static let offline = "オフラインです"
     static let signIn = "再ログインが必要です"
+    static let repair = "接続を修復してください"
     static let slowMac = "Macの応答が遅れています"
 
     /// Why a wait stalled, from what the app already knows, most decisive
@@ -264,7 +276,8 @@ enum LAAConnectionWait {
     static func reason(networkUsable: Bool, needsSignIn: Bool, failure: ConnectionFailure?,
                        failedStep: String?) -> String {
         if !networkUsable || failure == .offline { return offline }
-        if needsSignIn || failure == .loginRequired || failure == .authenticationRejected { return signIn }
+        if needsSignIn || failure == .loginRequired { return signIn }
+        if failure == .authenticationRejected { return repair }
         if let failedStep {
             if failedStep.hasPrefix("Ticket") || failedStep.hasPrefix("Password sign-in and ticket") {
                 return "接続の許可を受け取れません"

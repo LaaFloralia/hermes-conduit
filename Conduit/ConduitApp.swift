@@ -538,6 +538,13 @@ struct ConduitApp: App {
             rootContent
 #endif
             }
+            #if DEBUG && LAA_BUILD && targetEnvironment(simulator)
+            .overlay(alignment: .topTrailing) {
+                if ProcessInfo.processInfo.arguments.contains("-LAA_FIXTURE_HASH_BINARY") {
+                    FixtureCaptureIdentity()
+                }
+            }
+            #endif
         }
         #if LAA_BUILD && targetEnvironment(macCatalyst)
         .defaultSize(width: LAAMacWindow.initialWidth, height: LAAMacWindow.initialHeight)

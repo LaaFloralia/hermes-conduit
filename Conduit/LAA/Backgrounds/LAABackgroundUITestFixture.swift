@@ -1,10 +1,87 @@
 #if LAA_BUILD && DEBUG
+import Combine
 import SwiftUI
+#if targetEnvironment(simulator)
+import CryptoKit
+
+/// Bound to the app under test, never the runner or a later build product.
+/// Computed once per launch. The test pairs this with the actual PNG at capture.
+struct FixtureCaptureIdentity: View {
+    private static let identity: String = {
+        func hash(_ url: URL) throws -> String {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard !data.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+            return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        guard let exe = Bundle.main.executableURL,
+              let bundle = Bundle.main.bundleIdentifier,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return "missing" }
+        let payload = exe.appendingPathExtension("debug.dylib")
+        do {
+            let launcher = try hash(exe)
+            let debug = FileManager.default.fileExists(atPath: payload.path) ? try hash(payload) : "absent"
+            return "exe=\(launcher);debug=\(debug);bundle=\(bundle);build=\(build);launch=\(UUID().uuidString);sampled=\(Date().timeIntervalSince1970)"
+        } catch { return "unreadable" }
+    }()
+
+    var body: some View {
+        Color.clear.frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityIdentifier("fixture.capture.binary")
+            .accessibilityLabel(Text(verbatim: Self.identity + ";size=" + UIApplication.shared.preferredContentSizeCategory.rawValue))
+            .allowsHitTesting(false)
+    }
+}
+#endif
+
+/// Observe the actual executor dispatch, not a tap, redraw or simulated success.
+/// AppState.reconnect() must reset the recovery clock itself.
+@MainActor
+fileprivate final class FixtureReconnectProbe: ObservableObject {
+    @Published var purposes: [ChatResumeSyncPurpose] = []
+    var resumeTool: (@MainActor () -> Void)?
+}
+
+private struct ReconnectReadout: View {
+    @ObservedObject var app: AppState
+    @ObservedObject var probe: FixtureReconnectProbe
+
+    var body: some View {
+        let calls = probe.purposes
+        let value = "path=\(app.networkPathUsable ? "up" : "down");repair=\(app.showsConnectionRepair ? 1 : 0)"
+            + ";manual=\(app.laaOffersManualReconnect ? 1 : 0);calls=\(calls.count)"
+            + ";preserve=\(calls.filter { $0 == .preserveCurrent }.count)"
+        let tool = ChatView.runningTool(in: app.messages)
+        let recovered = app.isConnected && !app.isConnecting && app.turnState == .running
+        let suffix = probe.resumeTool == nil ? "" : ";running=\(recovered ? 1 : 0);readFile=\(tool?.name == "read_file" ? 1 : 0)"
+        Text(verbatim: "Ready").accessibilityValue(Text(verbatim: value + suffix))
+    }
+}
+
+/// Report the laid-out chat width, inherited appearance and conversation's
+/// saved background rather than echoing the launch arguments or shot name.
+private struct ReconnectSurfaceReadout: View {
+    @Environment(\.colorScheme) private var scheme
+    let backgroundSetting: LAABackground
+
+    var body: some View {
+        GeometryReader { geometry in
+            let theme = scheme == .light ? "light" : "dark"
+            let surface = "\(Int(geometry.size.width.rounded()))-\(theme)-\(backgroundSetting.kind.rawValue)-\(backgroundSetting.bubble.rawValue)"
+            Color.clear.frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityLabel(Text(verbatim: surface))
+                .accessibilityIdentifier("fixture.reconnect.surface")
+        }
+        .allowsHitTesting(false)
+    }
+}
 
 /// Uses real conversation surfaces and pickers with an isolated fake gateway.
 @MainActor
 final class LAABackgroundFixture: ObservableObject {
     let state: AppState
+    fileprivate let reconnectProbe: FixtureReconnectProbe?
     let room: GroupRoom
     let bots: [BotProfile]
     let conversationID: String
@@ -108,11 +185,28 @@ final class LAABackgroundFixture: ObservableObject {
         let employee = args.firstIndex(of: "-LAA_FIXTURE_PROFILE")
             .flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil } ?? "laa-monet"
         defaults.set(employee, forKey: "conduit.activeProfile")
+        let reconnect = args.firstIndex(of: "-LAA_FIXTURE_RECONNECT").flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+        let executor: ChatResumeReconnectExecutor?
+        let reconnectProbe: FixtureReconnectProbe?
+        if reconnect != nil {
+            let probe = FixtureReconnectProbe()
+            reconnectProbe = probe
+            executor = { purpose in
+                probe.purposes.append(purpose)
+                if purpose == .preserveCurrent { probe.resumeTool?() }
+            }
+        } else {
+            reconnectProbe = nil
+            executor = nil
+        }
+        self.reconnectProbe = reconnectProbe
+        // Do not let a host path update undo the offline fixture or trigger a retry.
+        let updates = reconnect == nil ? nil : Empty<DeviceConditions, Never>().eraseToAnyPublisher()
         let app = AppState(defaults: defaults, loadSavedConnection: false,
-                           clearSessionPresentationCache: {},
+                           clearSessionPresentationCache: {}, reconnectExecutor: executor,
                            chatResumeLifecycleOperations: ChatResumeLifecycleOperations(botRoster: { _ in
                                BotRosterSnapshot(bots: bots, supportsBotProtocol: true)
-                           }), groupChatOperations: operations)
+                           }), groupChatOperations: operations, deviceConditionsUpdates: updates)
         app.client = HermesClient(connection: HermesConnection(baseUrl: "https://background-ui-test.invalid", ticket: "fixture"), profile: employee)
         app.isConnected = mode != "offline"
         _ = app.adoptDashboard(forNormalizedURL: "https://background-ui-test.invalid")
@@ -355,7 +449,8 @@ final class LAABackgroundFixture: ObservableObject {
         // `-LAA_FIXTURE_RECONNECT <state>`: deterministic reconnect/repair
         // surfaces for capture (reconnecting, slow, offline, signin, repair,
         // midreply).
-        if let reconnect = args.firstIndex(of: "-LAA_FIXTURE_RECONNECT").flatMap({ args.indices.contains($0 + 1) ? args[$0 + 1] : nil }) {
+        if let reconnect {
+            app.laaFixtureSetNetworkPathUsable(reconnect != "offline")
             let fixtureConnection = HermesConnection(baseUrl: "https://background-ui-test.invalid", ticket: "fixture")
             switch reconnect {
             case "reconnecting":
@@ -378,7 +473,6 @@ final class LAABackgroundFixture: ObservableObject {
                 app.isConnecting = false
                 app.showLogin = false
                 app.setTurnStateForTesting(.reconnecting)
-                app.laaFixtureSetNetworkPathUsable(false)
             case "signin":
                 app.connection = fixtureConnection
                 app.isConnected = false
@@ -394,10 +488,10 @@ final class LAABackgroundFixture: ObservableObject {
                 app.laaFixtureSetLastConnectionFailure(.authenticationRejected)
                 app.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
                 app.recoveryNow = { ContinuousClock.now + .seconds(200) }
-            case "midreply":
+            case "midreply", "resume-tool":
                 app.connection = fixtureConnection
                 app.isConnected = false
-                app.isConnecting = true
+                app.isConnecting = reconnect == "midreply"
                 app.showLogin = false
                 app.setTurnStateForTesting(.reconnecting)
                 app.messages.append(ChatMessage(
@@ -412,6 +506,18 @@ final class LAABackgroundFixture: ObservableObject {
                     timestamp: String(now),
                     tool: ToolActivity(id: "midreply-tool", name: "read_file",
                                        input: "{\"path\":\"hq/owner/calendar.md\"}", output: nil, status: .running)))
+                if reconnect == "resume-tool" {
+                    // Only the real Retry action's preserve-current dispatch may
+                    // deliver a synthetic busy event for this same conversation.
+                    app.laaFixtureSetRecoveryStartedAt(ContinuousClock.now)
+                    app.recoveryNow = { ContinuousClock.now + .seconds(200) }
+                    reconnectProbe?.resumeTool = { [weak app] in
+                        guard let app, app.activeSessionId == conversationID else { return }
+                        app.isConnecting = false
+                        app.isConnected = true
+                        app.handleStreamEvent(.sessionBusy(sessionId: conversationID, busy: true))
+                    }
+                }
             default:
                 break
             }
@@ -589,11 +695,17 @@ struct LAABackgroundUITestFixtureScreen: View {
         .overlay(alignment: .topLeading) {
             if captureReady {
                 // Fixed size: The nearly invisible test marker must not change the screenshot layout.
-                Text(verbatim: "Ready")
-                    .font(.system(size: 1))
-                    .opacity(0.02)
-                    .accessibilityIdentifier("fixture.capture.ready")
-                    .allowsHitTesting(false)
+                Group {
+                    if let probe = fake.reconnectProbe {
+                        ReconnectReadout(app: fake.state, probe: probe)
+                    } else {
+                        Text(verbatim: "Ready")
+                    }
+                }
+                .font(.system(size: 1))
+                .opacity(0.02)
+                .accessibilityIdentifier("fixture.capture.ready")
+                .allowsHitTesting(false)
             }
         }
         .task {
@@ -714,6 +826,11 @@ struct LAABackgroundUITestFixtureScreen: View {
         } else if let width = chatCaptureWidth {
             V2ConversationScreen()
                 .frame(width: width)
+                .overlay {
+                    if captureReady, fake.reconnectProbe != nil, let key = LAAConversationScope.current(fake.state) {
+                        ReconnectSurfaceReadout(backgroundSetting: LAABackgroundStore.shared.setting(for: key))
+                    }
+                }
                 .environment(\.horizontalSizeClass, .compact)
         } else {
             V2ConversationScreen()
