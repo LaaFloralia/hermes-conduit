@@ -9,6 +9,21 @@
 import AVFAudio
 import Foundation
 
+/// An input gate, not another call or a replacement for CallKit/headset mute.
+/// Both live transports still own turn detection, playback and tool delivery.
+enum LiveMicrophoneMode: Equatable {
+    case handsFree, waiting, held
+
+    var released: Self { self == .held ? .waiting : self }
+
+    func permits(_ next: Self, ready: Bool, muted: Bool) -> Bool {
+        guard next != self else { return false }
+        if next == .waiting { return true } // Closing never needs a live connection.
+        guard ready, self == .waiting else { return false }
+        return next == .handsFree || !muted
+    }
+}
+
 enum VoiceConversationState: Equatable {
     case idle
     case listening

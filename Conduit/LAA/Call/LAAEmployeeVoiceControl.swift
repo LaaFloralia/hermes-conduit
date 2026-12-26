@@ -6,6 +6,7 @@ import Foundation
 struct LAAEmployeeVoiceStatus: Equatable {
     var phase: LAAEmployeeCallPhase
     var muted = false
+    var microphoneMode: LiveMicrophoneMode? = nil
     var speaker = false
     var nativeRoute = false
     var level: Float?
@@ -46,6 +47,7 @@ struct LAAEmployeeVoiceHost {
     var observe: (@escaping () -> Void) -> [AnyCancellable]
     var beginClassicListening: () -> Void
     var mute: (Bool) -> Void
+    var microphoneMode: (LiveMicrophoneMode) -> Void = { _ in }
     var speaker: (Bool) -> Void
     var end: () -> Void
     /// Optional pre-open plan resolution run before Local Live readiness polling.
@@ -191,6 +193,12 @@ final class LAAEmployeeVoiceControl: LAAEmployeeCallControlling {
     }
 
     func setMuted(_ muted: Bool) { host?.mute(muted) }
+    func setMicrophoneMode(_ mode: LiveMicrophoneMode) {
+        guard context != nil else { return }
+        host?.microphoneMode(mode)
+        // Publish the confirmed gate synchronously, even on a very short press.
+        refresh()
+    }
     func setSpeaker(_ speaker: Bool) { host?.speaker(speaker) }
 
     func end() {
@@ -468,6 +476,7 @@ final class LAAEmployeeVoiceControl: LAAEmployeeCallControlling {
             phase: phase,
             connectedAt: connectedAt,
             muted: status.muted,
+            microphoneMode: status.microphoneMode,
             speaker: status.speaker,
             usesSystemRoutePicker: status.nativeRoute,
             audioLevel: status.level,
@@ -625,6 +634,14 @@ private extension LAAEmployeeVoiceHost {
             },
             beginClassicListening: { [weak app] in app?.startDeferredVoiceSheetAutoListen() },
             mute: { [weak app] in app?.setVoiceMutedForNativeCall($0) },
+            microphoneMode: { [weak app] mode in
+                guard let app else { return }
+                if app.isLocalLiveActive {
+                    app.localLiveController.setMicrophoneMode(mode)
+                } else if app.isGPTLiveActive, app.gptLiveController.billing == .subscription {
+                    app.gptLiveController.setMicrophoneMode(mode)
+                }
+            },
             speaker: { audio.setConversationSpeaker($0) },
             end: { [weak app] in
                 preparedPlan = false
@@ -796,7 +813,7 @@ private extension LAAEmployeeVoiceHost {
                         app?.closeLocalLiveConversation()
                     }
                 )
-                await app.localLiveController.start()
+                await app.localLiveController.start(preservingHoldMode: true)
                 return true
             },
             noteVoiceStartFailed: { [weak app] in
@@ -922,6 +939,7 @@ private extension LAAEmployeeVoiceHost {
         var level: Float?
         var speaking = false
         var activity: LAAEmployeeCallActivity = .ready
+        var microphoneMode: LiveMicrophoneMode?
         var routeLabel: String? = Self.plannedRouteLabel(app.laaStaffCallPlan)
         var voiceNote: String?
         if app.laaCallHandoff != nil {
@@ -980,6 +998,7 @@ private extension LAAEmployeeVoiceHost {
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.gptLiveController.phase == .speaking
             activity = app.gptLiveController.callActivity
+            if app.gptLiveController.billing == .subscription { microphoneMode = app.gptLiveController.microphoneMode }
             if voiceNote == nil { voiceNote = app.gptLiveController.voiceNote }
             routeLabel = LAACallRouteCopy.callRouteGPTLiveAPI
         } else if app.showGrokLiveSheet || app.minimisedLiveVoice == .grokLive {
@@ -1008,6 +1027,7 @@ private extension LAAEmployeeVoiceHost {
             failure = mapped.failure
             isUnscheduledIdle = mapped.unscheduledIdle
             speaking = app.localLiveController.phase == .speaking
+            microphoneMode = app.localLiveController.microphoneMode
             let turns = app.localLiveTurns
             if turns.isFollowingReply && !speaking { activity = .thinking }
             else if app.localLiveController.phase == .listening { activity = .listening }
@@ -1021,6 +1041,7 @@ private extension LAAEmployeeVoiceHost {
         return LAAEmployeeVoiceStatus(
             phase: phase,
             muted: app.nativeCallVoiceMuted ?? false,
+            microphoneMode: microphoneMode,
             speaker: audio.conversationSpeakerChosen,
             nativeRoute: audio.isInNativeCall,
             level: level,

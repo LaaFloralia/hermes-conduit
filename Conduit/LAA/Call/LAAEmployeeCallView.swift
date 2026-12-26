@@ -65,6 +65,8 @@ struct LAAEmployeeCallView: View {
                                 .padding(.top, LAASpacing.x6)
                             }
                             Spacer(minLength: LAASpacing.x8)
+                            LAACallInputControls(calls: calls, snapshot: snapshot)
+                                .padding(.bottom, LAASpacing.x4)
                             controls(snapshot)
                                 .padding(.bottom, LAASpacing.x8 + LAASpacing.x4)
                         }
@@ -148,6 +150,10 @@ struct LAAEmployeeCallView: View {
         case .connecting: return "Connecting"
         case .reconnecting: return "Reconnecting"
         case .connected:
+            if snapshot.activity != .thinking {
+                if snapshot.muted { return "Muted" }
+                if snapshot.microphoneMode == .waiting { return "Hold to talk" }
+            }
             switch snapshot.activity {
             case .ready: return "Ready"
             case .listening: return "Listening"
@@ -210,6 +216,108 @@ struct LAAEmployeeCallView: View {
             }
             .frame(maxWidth: .infinity)
         }
+    }
+}
+
+/// Shared by the call and its own chat. A released or cancelled gesture
+/// closes only the input; the assistant and in-flight work keep running.
+private struct LAACallInputControls: View {
+    @ObservedObject var calls: LAAEmployeeCallCoordinator
+    let snapshot: LAAEmployeeCallSnapshot
+    @Environment(\.scenePhase) private var scenePhase
+    @GestureState private var pressing = false
+    @FocusState private var holdFocused: Bool
+
+    var body: some View {
+        if snapshot.phase == .connected, let mode = snapshot.microphoneMode {
+            VStack(spacing: LAASpacing.x2) {
+                Picker("Microphone", selection: Binding(
+                    get: { mode != .handsFree },
+                    set: { setMode($0 ? .waiting : .handsFree) }
+                )) {
+                    Text("Hands-free calls").tag(false)
+                    Text("Hold to talk").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .disabled(mode == .held)
+                .accessibilityIdentifier("laa.call.input-mode")
+                if mode != .handsFree {
+                    let held = mode == .held
+                    Label {
+                        Text(verbatim: AppLocalization.string(snapshot.muted ? "Microphone muted" : held ? "Listening" : "Hold to talk"))
+                    } icon: {
+                        LAASymbol(snapshot.muted ? "mic.slash.fill" : "mic.fill")
+                    }
+                    .laaTextStyle(.secondary)
+                    .foregroundStyle(held ? LAAColor.link : LAAColor.text)
+                    .frame(maxWidth: .infinity, minHeight: LAASpacing.minimumTouchTarget)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).updating($pressing) { _, down, _ in down = true })
+                    .onChange(of: pressing) { _, down in
+                        if down {
+                            calls.holdDown(.gesture, callID: snapshot.context.id, sceneActive: scenePhase == .active)
+                        } else {
+                            calls.holdUp(.gesture, callID: snapshot.context.id)
+                        }
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel(Text(verbatim: AppLocalization.string(snapshot.muted ? "Microphone muted" : held ? "Mute microphone" : "Start talking")))
+                    .accessibilityAction {
+                        if held {
+                            calls.cancelHold(callID: snapshot.context.id)
+                        } else {
+                            calls.holdDown(.accessibility, callID: snapshot.context.id, sceneActive: scenePhase == .active)
+                        }
+                    }
+                    .accessibilityIdentifier("laa.call.hold")
+                    .disabled(snapshot.muted)
+                    .focusable(!snapshot.muted)
+                    .focused($holdFocused)
+                    .onKeyPress(.space, phases: [.down, .up, .repeat]) { press in
+                        handleKey(press, mode: mode)
+                    }
+                    .onChange(of: holdFocused) { _, focused in
+                        if !focused { calls.holdUp(.key, callID: snapshot.context.id) }
+                    }
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase != .active { calls.cancelHold(callID: snapshot.context.id) }
+                    }
+                    .onDisappear { calls.cancelHold(callID: snapshot.context.id) }
+                    .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+                        .receive(on: RunLoop.main)) { note in
+                        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+                        if raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began {
+                            calls.cancelHold(callID: snapshot.context.id)
+                        }
+                    }
+                }
+            }
+            .id(snapshot.context.id)
+        }
+    }
+
+    private func setMode(_ mode: LiveMicrophoneMode) {
+        guard scenePhase == .active else { return }
+        calls.setMicrophoneMode(mode, callID: snapshot.context.id)
+    }
+
+    private func handleKey(_ press: KeyPress, mode: LiveMicrophoneMode) -> KeyPress.Result {
+        guard holdFocused, scenePhase == .active, snapshot.phase == .connected,
+              !snapshot.muted, mode != .handsFree else { return .ignored }
+        if press.phase == .down {
+            guard press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return .ignored }
+            calls.holdDown(.key, callID: snapshot.context.id, sceneActive: true)
+            return .handled
+        }
+        if press.phase == .up {
+            calls.holdUp(.key, callID: snapshot.context.id)
+            return .handled
+        }
+        if press.phase == .repeat {
+            return .handled
+        }
+        return .ignored
     }
 }
 
@@ -410,7 +518,18 @@ struct LAAInCallBar: View {
            !calls.isShowingCall,
            snapshot.context.profile == profile,
            snapshot.context.conversationID == conversationID {
-            LAAGlassClusterScope(spacing: LAASpace.s8) {
+            VStack(spacing: LAASpacing.x1) {
+                LAACallInputControls(calls: calls, snapshot: snapshot)
+                    .padding(.horizontal, LAASpacing.horizontal)
+                returnButton(snapshot)
+            }
+            .transition(effectiveReduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            .animation(LAAGlassMotion.spring(.bar, reduceMotion: effectiveReduceMotion), value: calls.isShowingCall)
+        }
+    }
+
+    private func returnButton(_ snapshot: LAAEmployeeCallSnapshot) -> some View {
+        LAAGlassClusterScope(spacing: LAASpace.s8) {
                 Button(action: calls.showCall) {
                     HStack(spacing: LAASpacing.x2) {
                         LAASymbol("phone.fill")
@@ -437,9 +556,6 @@ struct LAAInCallBar: View {
                 .padding(.horizontal, LAASpacing.horizontal)
                 .padding(.vertical, LAASpacing.x1)
                 .accessibilityIdentifier("laa.call.return")
-            }
-            .transition(effectiveReduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            .animation(LAAGlassMotion.spring(.bar, reduceMotion: effectiveReduceMotion), value: calls.isShowingCall)
         }
     }
 }
