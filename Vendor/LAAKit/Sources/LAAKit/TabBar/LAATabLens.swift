@@ -11,8 +11,9 @@ struct LAATabLens: ViewModifier, Animatable {
     var arrivalSerial: Int = 0
     var onArrive: ((Int) -> Void)? = nil
     @State private var arrivalTracker = LAAGlassTabBarArrivalTracker()
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
     @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @LAAReduceTransparency private var reduceTransparency
 
     nonisolated var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
@@ -54,7 +55,7 @@ struct LAATabLens: ViewModifier, Animatable {
             .background(alignment: .leading) {
                 // laa-design:allow pill One native lifted lens, never a second static glass track.
                 let shape = Capsule()
-                let rest = reduceTransparency ? palette.selection : Color.primary.opacity(scheme == .dark ? 0.14 : 0.08)
+                let rest = reduceTransparency ? palette.selection : palette.text.opacity(scheme == .dark ? 0.14 : 0.08)
                 ZStack {
                     shape.fill(rest).opacity(1 - amount)
                     if amount > 0, !reduceTransparency, #available(iOS 26, macOS 26, watchOS 26, *) {

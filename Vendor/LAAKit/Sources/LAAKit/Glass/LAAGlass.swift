@@ -8,7 +8,9 @@ public struct LAAGlassModifier<S: InsettableShape>: ViewModifier {
     let interactive: Bool
     let tinted: Bool
     @LAAReduceTransparency private var reduceTransparency
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     public func body(content: Content) -> some View {
         if !reduceTransparency, #available(iOS 26, macOS 26, watchOS 26, *) {

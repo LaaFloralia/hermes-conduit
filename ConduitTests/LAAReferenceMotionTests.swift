@@ -10,8 +10,8 @@ import XCTest
 final class LAAReferenceMotionTests: XCTestCase {
     // MARK: Pull to refresh
 
-    private func refresh(_ phase: Conduit.LAAStaffRefreshPhase, _ elapsed: Double, pull: CGFloat = 60, still: Bool = false) -> Conduit.LAAStaffRefreshPose {
-        Conduit.LAAStaffRefreshMotion.pose(phase, elapsed: elapsed, clock: 0, pull: pull, island: 51, floor: 170, still: still)
+    private func refresh(_ phase: LAAStaffRefreshPhase, _ elapsed: Double, pull: CGFloat = 60, still: Bool = false) -> LAAStaffRefreshPose {
+        LAAStaffRefreshMotion.pose(phase, elapsed: elapsed, clock: 0, pull: pull, island: 51, floor: 170, still: still)
     }
 
     func testRefreshFigureHangsFallsLandsAndLeavesWithoutJumping() {
@@ -19,7 +19,7 @@ final class LAAReferenceMotionTests: XCTestCase {
         XCTAssertEqual(refresh(.pulling, 0, pull: 0).bottom, 51, "it starts inside the island")
         XCTAssertGreaterThan(refresh(.pulling, 0, pull: 120).bottom, refresh(.pulling, 0, pull: 40).bottom)
         let hanging = refresh(.pulling, 0, pull: 120)
-        XCTAssertLessThanOrEqual(hanging.bottom, 51 + Conduit.LAAStaffRefreshMotion.size, "its top stays in the island")
+        XCTAssertLessThanOrEqual(hanging.bottom, 51 + LAAStaffRefreshMotion.size, "its top stays in the island")
 
         let from = hanging.bottom
         var last = refresh(.working(from: from), 0)
@@ -30,10 +30,10 @@ final class LAAReferenceMotionTests: XCTestCase {
             XCTAssertLessThanOrEqual(next.bottom, 170.001, "never through the list")
             last = next
         }
-        XCTAssertLessThan(refresh(.working(from: from), Conduit.LAAStaffRefreshMotion.fall + 0.01).stretch, -0.2, "it lands squashed")
+        XCTAssertLessThan(refresh(.working(from: from), LAAStaffRefreshMotion.fall + 0.01).stretch, -0.2, "it lands squashed")
 
         XCTAssertEqual(refresh(.leaving(from: 170), 0).bottom, 170)
-        let gone = refresh(.leaving(from: 170), Conduit.LAAStaffRefreshMotion.exit)
+        let gone = refresh(.leaving(from: 170), LAAStaffRefreshMotion.exit)
         XCTAssertEqual(gone.opacity, 0)
         XCTAssertLessThan(gone.bottom, 51, "it ends inside the island")
         XCTAssertLessThan(abs(gone.lip), 0.5)
@@ -50,7 +50,7 @@ final class LAAReferenceMotionTests: XCTestCase {
     }
 
     func testRefreshRunsItsActionOnceAndReturnsToRest() async {
-        let model = Conduit.LAAStaffRefreshModel()
+        let model = LAAStaffRefreshModel()
         model.touched(true)
         model.pulled(30)
         XCTAssertEqual(model.phase, .pulling)
@@ -58,7 +58,7 @@ final class LAAReferenceMotionTests: XCTestCase {
         var runs = 0
         await model.run { runs += 1 }
         XCTAssertEqual(runs, 1)
-        try? await Task.sleep(for: .seconds(Conduit.LAAStaffRefreshMotion.exit + 0.1))
+        try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.exit + 0.1))
         XCTAssertEqual(model.phase, .idle)
         // A pull that is let go early never starts a refresh.
         model.touched(true)
@@ -68,6 +68,35 @@ final class LAAReferenceMotionTests: XCTestCase {
         model.pulled(0)
         XCTAssertEqual(model.phase, .idle)
         XCTAssertEqual(runs, 1)
+    }
+
+    func testRefreshHeldPullWaitsForReleaseThenDwellsAndReturnsToIdle() async throws {
+        let model = LAAStaffRefreshModel()
+        model.touched(true)
+        model.pulled(90)
+        XCTAssertEqual(model.phase, .pulling)
+
+        let run = Task { @MainActor in await model.run {} }
+        // Holding past `shortestStay` keeps the figure hanging; it must not leave mid-air.
+        try? await Task.sleep(for: .seconds(LAAStaffRefreshMotion.shortestStay + 0.15))
+        XCTAssertEqual(model.phase, .pulling)
+
+        let releasedAt = Date()
+        model.touched(false)
+        var leftAt: Date?
+        let leaveDeadline = Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + 1.5)
+        while Date() < leaveDeadline {
+            if case .leaving = model.phase { leftAt = Date(); break }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        let firstLeaving = try XCTUnwrap(leftAt)
+        XCTAssertGreaterThanOrEqual(firstLeaving.timeIntervalSince(releasedAt), LAAStaffRefreshMotion.shortestStay - 0.03)
+        await run.value
+        let idleDeadline = Date().addingTimeInterval(LAAStaffRefreshMotion.exit + 1.0)
+        while model.phase != .idle, Date() < idleDeadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(model.phase, .idle)
     }
 
     // MARK: Call
@@ -267,6 +296,7 @@ final class LAAReferenceMotionTests: XCTestCase {
 
     /// How many distinct hue bins (30° each) carry at least 4 opaque pixels.
     private func hues(_ view: some View) throws -> Int {
+        // laa-design:allow hard-colour Neutral black foreground for counting the glyph's own hues.
         let renderer = ImageRenderer(content: view.foregroundStyle(.black))
         renderer.scale = 2
         let image = try XCTUnwrap(renderer.cgImage)

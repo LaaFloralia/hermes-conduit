@@ -58,7 +58,9 @@ struct NotificationBadgeTests {
         for theme in LAAThemeSets.all {
             for dark in [false, true] {
                 let palette = LAAPalette(theme: theme, dark: dark)
-                let badge = LAANotificationBadge(count: 100, separationRing: false).environment(\.laaPalette, palette)
+                let badge = LAANotificationBadge(count: 100, separationRing: false)
+                    .environment(\.laaPalette, palette)
+                    .environment(\.colorScheme, dark ? .dark : .light)
                 #expect(try top(badge) == top(palette.accentFill.frame(width: 30, height: 18)), "\(theme.id) dark \(dark)")
             }
         }

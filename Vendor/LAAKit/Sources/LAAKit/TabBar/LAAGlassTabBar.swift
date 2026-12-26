@@ -511,7 +511,9 @@ public struct LAAGlassTabBar<ID: Hashable, Card: View>: View {
     @Namespace private var space
     @LAAReduceMotion private var reduceMotion
     @LAAReduceTransparency private var reduceTransparency
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @AccessibilityFocusState private var headerFocused: Bool
     /// Height of the rows pinned below the scroll (the Settings entry), measured.
     @State private var pinnedHeight: Double = 0
@@ -1003,7 +1005,9 @@ struct MorphGlass<S: InsettableShape>: ViewModifier {
     let interactive: Bool
     let reduceMotion: Bool
     let reduceTransparency: Bool
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
 
     func body(content: Content) -> some View {
         if !reduceTransparency, #available(iOS 26, macOS 26, watchOS 26, *) {

@@ -355,7 +355,9 @@ public struct LAAMotionGlyphIcon: View {
     public let isSelected: Bool
     public let size: Double
     @State private var progress: Double = 0
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @LAAReduceMotion private var reduceMotion
 
     public init(_ glyph: LAAMotionGlyph, isSelected: Bool, size: Double = LAATabBarToken.icon) {

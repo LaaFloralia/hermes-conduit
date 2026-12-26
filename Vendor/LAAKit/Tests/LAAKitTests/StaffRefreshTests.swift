@@ -43,6 +43,30 @@ private final class RefreshTestGate {
     }
 }
 
+#if os(iOS) && !targetEnvironment(macCatalyst)
+/// Hostless `UIRefreshControl` that tracks begin/end calls and simulates `isRefreshing` without a
+/// window. UIKit ignores `beginRefreshing()` offscreen and cannot dispatch `sendActions(for:)`
+/// when `UIApp == nil`, so tests inject this factory and invoke `handleRefresh(_:)` directly.
+@MainActor
+private final class HostlessRefreshControl: UIRefreshControl {
+    var beginCount = 0
+    var endCount = 0
+    private var simulatedRefreshing = false
+
+    override var isRefreshing: Bool { simulatedRefreshing }
+
+    override func beginRefreshing() {
+        beginCount += 1
+        simulatedRefreshing = true
+    }
+
+    override func endRefreshing() {
+        endCount += 1
+        simulatedRefreshing = false
+    }
+}
+#endif
+
 private final class FakeRefreshControl {}
 
 @MainActor
@@ -78,6 +102,18 @@ struct StaffRefreshTests {
         while model.phase != .idle, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(25))
         }
+    }
+
+    /// Polls briefly for an asynchronous condition (e.g. the unstructured run task starting).
+    @MainActor
+    private func waitForCondition(timeout: TimeInterval = 0.25,
+                                  _ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
     }
 
     /// Mirrors Hortensia's reference motion invariants: starts tucked inside the island,
@@ -579,6 +615,44 @@ struct StaffRefreshTests {
         #expect(model2.phase == .idle)
     }
 
+    @MainActor
+    @Test func commitInsetStepDoesNotBouncePullingMascot() async {
+        let model = LAAStaffRefreshModel()
+        model.windowSafeTopOverride = 62
+        let runner = LAAStaffRefreshRunner(model: model)
+        model.touched(true)
+        let pull = model.pulled(contentOffsetY: -158, contentInsetTop: 62)
+        #expect(pull == 96)
+        #expect(model.phase == .pulling)
+        let poseBefore = model.pose(at: Date(), still: false).bottom
+
+        // Trigger via runner: even synchronously BEFORE the unstructured Task starts `model.run()`,
+        // a `+60 pt` inset jump from `UIRefreshControl.beginRefreshing()` must not collapse `pull`.
+        let triggered = runner.trigger(isTouching: true, action: {})
+        #expect(triggered)
+        let syncEffective = model.pulled(contentOffsetY: -160, contentInsetTop: 122)
+        #expect(syncEffective == 98)
+        let poseSync = model.pose(at: Date(), still: false).bottom
+        #expect(poseSync >= poseBefore - 0.01)
+        #expect(abs(poseSync - poseBefore) < 1.0)
+
+        let started = await waitForCondition { model.isRefreshing }
+        #expect(started)
+
+        // Continued pull while refreshing with `+60 pt` inset stays monotonically smooth.
+        let effective = model.pulled(contentOffsetY: -162, contentInsetTop: 122)
+        #expect(effective == 100)
+        let poseAfter = model.pose(at: Date(), still: false).bottom
+        #expect(poseAfter >= poseSync - 0.01)
+        #expect(abs(poseAfter - poseBefore) < 1.0)
+
+        model.touched(false)
+        let done = await waitForCondition(timeout: LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 2.0) {
+            !runner.isRunning && model.phase == .idle
+        }
+        #expect(done)
+    }
+
     // MARK: - Scroll control attachment & restoration
 
     @MainActor
@@ -666,18 +740,20 @@ struct StaffRefreshTests {
         let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
             recorder.actionCount += 1
             await gate.wait()
-        })
+        }, controlFactory: { HostlessRefreshControl() })
         bridge.attach(to: scroll)
-        let control = try #require(scroll.refreshControl)
+        let control = try #require(scroll.refreshControl as? HostlessRefreshControl)
+        #expect(control.actions(forTarget: bridge, forControlEvent: .valueChanged)?.contains("handleRefresh:") == true)
         control.beginRefreshing()
-        control.sendActions(for: .valueChanged)
+        bridge.handleRefresh(control)
         #expect(runner.isRunning)
-        try? await Task.sleep(for: .milliseconds(50))
+        let started = await waitForCondition { recorder.actionCount == 1 && runner.model.isRefreshing }
+        #expect(started)
         #expect(recorder.actionCount == 1)
         #expect(control.isRefreshing)
 
         // Redundant valueChanged while active must not end the control or re-fire.
-        control.sendActions(for: .valueChanged)
+        bridge.handleRefresh(control)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(recorder.actionCount == 1)
         #expect(runner.isRunning)
@@ -691,6 +767,8 @@ struct StaffRefreshTests {
         #expect(!runner.isRunning)
         #expect(recorder.actionCount == 1)
         #expect(!control.isRefreshing)
+        #expect(control.beginCount == 1)
+        #expect(control.endCount == 1)
         bridge.detach()
     }
 
@@ -722,26 +800,32 @@ struct StaffRefreshTests {
         let recorder = RefreshTestRecorder()
         let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
             recorder.actionCount += 1
-        })
+        }, controlFactory: { HostlessRefreshControl() })
         bridge.attach(to: scroll)
-        let control = try #require(scroll.refreshControl)
+        let control = try #require(scroll.refreshControl as? HostlessRefreshControl)
+        #expect(control.actions(forTarget: bridge, forControlEvent: .valueChanged)?.contains("handleRefresh:") == true)
 
-        // Short pulls below the backstop threshold do nothing.
-        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold - 5, touching: true)
+        // Short pulls below the trigger threshold do nothing.
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullTriggerThreshold - 5, touching: true)
         #expect(!runner.isRunning)
         #expect(!control.isRefreshing)
+        #expect(control.beginCount == 0)
         #expect(runner.model.phase == .idle)
 
         // A pull past the threshold without `.valueChanged` starts the refresh once.
         let started = Date()
-        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold + 5, touching: true)
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullTriggerThreshold + 5, touching: true)
         #expect(runner.isRunning)
         #expect(control.isRefreshing)
+        #expect(control.beginCount == 1)
+        let enteredPulling = await waitForCondition { runner.model.phase == .pulling && recorder.actionCount == 1 }
+        #expect(enteredPulling)
         #expect(runner.model.phase == .pulling)
 
         // A second observation while already running must not double-fire.
-        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold + 20, touching: true)
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullTriggerThreshold + 20, touching: true)
         #expect(recorder.actionCount == 1)
+        #expect(control.beginCount == 1)
 
         // The figure stays hanging while the finger is down.
         try? await Task.sleep(for: .milliseconds(120))
@@ -758,6 +842,7 @@ struct StaffRefreshTests {
         #expect(!runner.isRunning)
         #expect(recorder.actionCount == 1)
         #expect(!control.isRefreshing)
+        #expect(control.endCount == 1)
         #expect(Date().timeIntervalSince(started) >= LAAStaffRefreshMotion.shortestStay)
         await waitForIdle(runner.model, deadline: Date().addingTimeInterval(2.0))
         #expect(runner.model.phase == .idle)
@@ -773,17 +858,21 @@ struct StaffRefreshTests {
         let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
             recorder.actionCount += 1
             await gate.wait()
-        })
+        }, controlFactory: { HostlessRefreshControl() })
         bridge.attach(to: scroll)
-        let control = try #require(scroll.refreshControl)
+        let control = try #require(scroll.refreshControl as? HostlessRefreshControl)
+        #expect(control.actions(forTarget: bridge, forControlEvent: .valueChanged)?.contains("handleRefresh:") == true)
         control.beginRefreshing()
-        control.sendActions(for: .valueChanged)
+        bridge.handleRefresh(control)
         #expect(runner.isRunning)
+        let started = await waitForCondition { recorder.actionCount == 1 && runner.model.isRefreshing }
+        #expect(started)
 
-        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullBackstopThreshold + 10, touching: true)
+        bridge.handlePullObserved(LAAStaffRefreshMotion.nativePullTriggerThreshold + 10, touching: true)
         try? await Task.sleep(for: .milliseconds(50))
         #expect(recorder.actionCount == 1)
         #expect(runner.isRunning)
+        #expect(control.beginCount == 1)
 
         await gate.open()
         runner.model.touched(false)
@@ -794,6 +883,54 @@ struct StaffRefreshTests {
         #expect(!runner.isRunning)
         #expect(recorder.actionCount == 1)
         #expect(!control.isRefreshing)
+        #expect(control.endCount == 1)
+        bridge.detach()
+    }
+
+    @MainActor
+    @Test func sub130ptPullTriggersNativeRefreshAndShortPeekDoesNot() async throws {
+        let scroll = UIScrollView()
+        let runner = LAAStaffRefreshRunner()
+        let recorder = RefreshTestRecorder()
+        let bridge = LAAStaffRefreshBridge.BridgeView(runner: runner, action: {
+            recorder.actionCount += 1
+        }, controlFactory: { HostlessRefreshControl() })
+        bridge.attach(to: scroll)
+        let control = try #require(scroll.refreshControl as? HostlessRefreshControl)
+
+        // A 60 pt short peek must not start a refresh.
+        bridge.handlePullObserved(60, touching: true)
+        #expect(!runner.isRunning)
+        #expect(!control.isRefreshing)
+        #expect(control.beginCount == 0)
+        #expect(runner.model.phase == .idle)
+
+        // A 105 pt drag (< 130 pt) starts the refresh once.
+        let started = Date()
+        bridge.handlePullObserved(105, touching: true)
+        #expect(runner.isRunning)
+        #expect(control.isRefreshing)
+        #expect(control.beginCount == 1)
+        let enteredPulling = await waitForCondition { runner.model.phase == .pulling && recorder.actionCount == 1 }
+        #expect(enteredPulling)
+
+        // Holds until release.
+        try? await Task.sleep(for: .milliseconds(120))
+        #expect(runner.model.phase == .pulling)
+        #expect(recorder.actionCount == 1)
+
+        runner.model.touched(false)
+        let deadline = Date().addingTimeInterval(LAAStaffRefreshMotion.shortestStay + LAAStaffRefreshMotion.exit + 2.0)
+        while runner.isRunning, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(!runner.isRunning)
+        #expect(recorder.actionCount == 1)
+        #expect(!control.isRefreshing)
+        #expect(control.endCount == 1)
+        #expect(Date().timeIntervalSince(started) >= LAAStaffRefreshMotion.shortestStay)
+        await waitForIdle(runner.model, deadline: Date().addingTimeInterval(2.0))
+        #expect(runner.model.phase == .idle)
         bridge.detach()
     }
     #endif

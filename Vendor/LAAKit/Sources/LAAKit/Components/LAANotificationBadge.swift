@@ -7,7 +7,9 @@ public enum LAANotificationBadgeSize: Sendable { case standard, compact }
 /// A numeric notification indicator, not a status tag or a pane number.
 /// The host supplies the spoken count as part of its accessible label/value.
 public struct LAANotificationBadge: View {
-    @Environment(\.laaPalette) private var palette
+    @Environment(\.laaPalette) private var basePalette
+    @Environment(\.colorScheme) private var scheme
+    private var palette: LAAPalette { basePalette.matching(scheme) }
     @Environment(\.displayScale) private var displayScale
     private let count: Int
     private let style: LAANotificationBadgeStyle

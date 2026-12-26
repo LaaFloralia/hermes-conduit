@@ -80,9 +80,13 @@ public enum LAAStaffRefreshMotion {
     public static let shortestStay = 1.15
     /// Pull distance in points required to commit a manual pull-down refresh (WKWebView / custom shells).
     public static let pullThreshold: CGFloat = 68
-    /// Pull distance in points at which the native bridge re-attaches and fires a refresh even when
-    /// UIKit never delivered `.valueChanged` (backstop for a cleared or missed refresh control).
-    public static let nativePullBackstopThreshold: CGFloat = 130
+    /// Pull distance in points at which the native bridge commits a refresh while the finger is down.
+    /// Triggers standard pull-to-refresh cleanly below 130 pt while avoiding accidental short peeks
+    /// under ~70–85 pt (UIKit's `UIRefreshControl` on iOS 27.2 `HostingScrollView` does not fire
+    /// `.valueChanged` until ~190 pt).
+    public static let nativePullTriggerThreshold: CGFloat = 96
+    /// Kept for source compatibility; equals `nativePullTriggerThreshold`.
+    public static let nativePullBackstopThreshold: CGFloat = nativePullTriggerThreshold
     /// Constant resting floor below `safeTop` for web / custom shells (matches native 60 pt refresh opening - 4 pt).
     public static let webFloorOffset: CGFloat = 56
 
@@ -303,6 +307,11 @@ public final class LAAStaffRefreshModel {
     @ObservationIgnored private var releaseWaiter: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var runToken: UInt64 = 0
     @ObservationIgnored private var activeRunToken: UInt64?
+    /// Pre-commit resting top inset, frozen while refreshing (or while a commit is pending before
+    /// `run()` starts on the next MainActor turn) so UIKit's `+60 pt` refresh-control inset jump
+    /// never subtracts from the pull distance in a single frame.
+    @ObservationIgnored private var restingContentInsetTop: CGFloat?
+    @ObservationIgnored private var commitInsetLocked = false
     @ObservationIgnored public private(set) var since = Date()
     /// Explicit safe-area top override for headless/macOS unit tests. Live iOS reads `window?.safeAreaInsets.top`.
     @ObservationIgnored public var windowSafeTopOverride: CGFloat?
@@ -366,6 +375,8 @@ public final class LAAStaffRefreshModel {
         pull = 0
         crossedThreshold = false
         workingBegan = nil
+        restingContentInsetTop = nil
+        commitInsetLocked = false
         resumeReleaseWaiter()
         if phase != .idle { enter(.idle) }
     }
@@ -395,7 +406,45 @@ public final class LAAStaffRefreshModel {
         guard !refreshing else { return }
         pull = 0
         crossedThreshold = false
+        restingContentInsetTop = nil
+        commitInsetLocked = false
         if phase != .idle { enter(.idle) }
+    }
+
+    /// Freezes `restingContentInsetTop` synchronously at commit time (before `control.beginRefreshing()`
+    /// or `runner.trigger`'s unstructured `Task` begins) so an immediate `+60 pt` inset callback cannot
+    /// overwrite the resting baseline.
+    func lockRestingInsetForCommit() {
+        commitInsetLocked = true
+    }
+
+    /// Releases the synchronous commit inset lock once the run ends or tears down.
+    func unlockRestingInsetAfterCommit() {
+        commitInsetLocked = false
+    }
+
+    /// Feeds a scroll-geometry sample into the model and returns the effective pull distance.
+    /// While refreshing or commit-locked, the resting inset stays frozen at its pre-commit value
+    /// so UIKit adding `+60 pt` to `contentInsets.top` when `UIRefreshControl` begins refreshing
+    /// does not bounce the mascot upward by 3–5 pt in a single frame.
+    @discardableResult
+    public func pulled(contentOffsetY: CGFloat, contentInsetTop: CGFloat) -> CGFloat {
+        let effectivePull: CGFloat
+        if refreshing || commitInsetLocked {
+            effectivePull = max(0, -(contentOffsetY + (restingContentInsetTop ?? contentInsetTop)))
+        } else {
+            restingContentInsetTop = contentInsetTop
+            effectivePull = max(0, -(contentOffsetY + contentInsetTop))
+        }
+        pulled(effectivePull)
+        return effectivePull
+    }
+
+    /// Light haptic cue when the native bridge commits a refresh from a pull.
+    func fireNativeCommitHaptic() {
+        #if os(iOS) && !targetEnvironment(macCatalyst)
+        thresholdCue.impactOccurred(intensity: 0.55)
+        #endif
     }
 
     /// `next` is how far the list is pulled down past its resting top.
@@ -588,6 +637,7 @@ public final class LAAStaffRefreshRunner {
                         action: @escaping @MainActor @Sendable () async -> Void,
                         onFinished: @escaping @MainActor () -> Void = {}) -> Bool {
         guard !model.isRefreshing, activeTask == nil else { return false }
+        model.lockRestingInsetForCommit()
         model.touched(isTouching)
         let id = UUID()
         runID = id
@@ -599,6 +649,7 @@ public final class LAAStaffRefreshRunner {
             await self.model.run(action)
             if self.runID == id {
                 self.activeTask = nil
+                self.model.unlockRestingInsetAfterCommit()
                 let end = self.activeEndRefreshing
                 self.activeEndRefreshing = nil
                 end?()
@@ -681,7 +732,7 @@ extension UIScrollView: LAAStaffRefreshScrollBinding {
 
 private enum LAAStaffRefreshArtworkLoader {
     @MainActor
-    static func load(_ artwork: LAAStaffRefreshArtwork) async -> Image? {
+    static func load(_ artwork: LAAStaffRefreshArtwork, colorScheme: ColorScheme = .light) async -> Image? {
         switch artwork {
         case .fileURL(let url):
             let cg = await Task.detached(priority: .utility) { () -> CGImage? in
@@ -696,7 +747,8 @@ private enum LAAStaffRefreshArtworkLoader {
 
         case .asset(let name, let bundleID):
             let bundle = bundleID.flatMap(Bundle.init(identifier:)) ?? .main
-            guard let uiImage = UIImage(named: name, in: bundle, compatibleWith: nil),
+            let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+            guard let uiImage = UIImage(named: name, in: bundle, compatibleWith: traits),
                   let rawCG = uiImage.cgImage else { return nil }
             let cg = await Task.detached(priority: .utility) { () -> CGImage? in
                 LAAStaffRefreshFrame.trimmed(rawCG)
@@ -704,6 +756,11 @@ private enum LAAStaffRefreshArtworkLoader {
             return cg.map { Image(decorative: $0, scale: 3) }
         }
     }
+}
+
+private struct ArtworkLoadKey: Equatable {
+    let artwork: LAAStaffRefreshArtwork
+    let isDark: Bool
 }
 
 private struct LAAStaffRefreshScene: View {
@@ -742,8 +799,8 @@ private struct LAAStaffRefreshScene: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .task(id: artwork) {
-            portrait = await LAAStaffRefreshArtworkLoader.load(artwork)
+        .task(id: ArtworkLoadKey(artwork: artwork, isDark: scheme == .dark)) {
+            portrait = await LAAStaffRefreshArtworkLoader.load(artwork, colorScheme: scheme)
         }
     }
 
@@ -781,6 +838,7 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
     final class BridgeView: UIView {
         private let runner: LAAStaffRefreshRunner
         private var action: @MainActor @Sendable () async -> Void
+        private let controlFactory: @MainActor () -> UIRefreshControl
         private let binder = LAAStaffRefreshControlBinder<UIScrollView>()
         private weak var attachedScroll: UIScrollView?
         private weak var control: UIRefreshControl?
@@ -789,9 +847,11 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
         private var refreshControlObservation: NSKeyValueObservation?
         private var isReattachingControl = false
 
-        init(runner: LAAStaffRefreshRunner, action: @escaping @MainActor @Sendable () async -> Void) {
+        init(runner: LAAStaffRefreshRunner, action: @escaping @MainActor @Sendable () async -> Void,
+             controlFactory: @escaping @MainActor () -> UIRefreshControl = UIRefreshControl.init) {
             self.runner = runner
             self.action = action
+            self.controlFactory = controlFactory
             super.init(frame: .zero)
             isUserInteractionEnabled = false
             backgroundColor = .clear
@@ -926,7 +986,7 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             cancelRetry()
             searches = 0
             detachControl()
-            let control = UIRefreshControl()
+            let control = controlFactory()
             control.tintColor = .clear
             control.accessibilityElementsHidden = true
             control.addTarget(self, action: #selector(handleRefresh(_:)), for: .valueChanged)
@@ -991,7 +1051,7 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             runner.teardown { control?.endRefreshing() }
         }
 
-        @objc private func handleRefresh(_ sender: UIRefreshControl) {
+        @objc func handleRefresh(_ sender: UIRefreshControl) {
             let scroll = attachedScroll
             let touching = (scroll?.isTracking ?? false) || (scroll?.isDragging ?? false)
             #if DEBUG
@@ -1011,16 +1071,18 @@ struct LAAStaffRefreshBridge: UIViewRepresentable {
             }
         }
 
-        /// Backstop for a native pull that never produced `.valueChanged`: once the pull passes
-        /// `nativePullBackstopThreshold` while the finger is down, re-attach and start the refresh.
+        /// Commits a native pull once it passes `nativePullTriggerThreshold` while the finger is down,
+        /// even when UIKit never delivered `.valueChanged` (iOS 27.2 `HostingScrollView` waits ~190 pt).
         func handlePullObserved(_ pull: CGFloat, touching: Bool) {
             guard touching, !runner.isRunning, !runner.model.isRefreshing,
-                  pull >= LAAStaffRefreshMotion.nativePullBackstopThreshold else { return }
+                  pull >= LAAStaffRefreshMotion.nativePullTriggerThreshold else { return }
             ensureAttached()
             guard !runner.isRunning, !runner.model.isRefreshing else { return }
             #if DEBUG
-            LAAStaffRefreshDebug.record("backstopTriggered(pull=\(Int(pull)),hasControl=\(control != nil))")
+            LAAStaffRefreshDebug.record("pullCommit(pull=\(Int(pull)),hasControl=\(control != nil))")
             #endif
+            runner.model.lockRestingInsetForCommit()
+            runner.model.fireNativeCommitHaptic()
             if let control, !control.isRefreshing {
                 control.beginRefreshing()
             }
@@ -1283,6 +1345,11 @@ private struct LAAStaffPullDownObserver: UIViewRepresentable {
 }
 
 private struct LAAStaffRefreshModifier: ViewModifier {
+    private struct ScrollGeometrySample: Equatable {
+        let offsetY: CGFloat
+        let insetTop: CGFloat
+    }
+
     let artwork: LAAStaffRefreshArtwork
     let visiting: Binding<Bool>?
     let action: @MainActor @Sendable () async -> Void
@@ -1293,8 +1360,10 @@ private struct LAAStaffRefreshModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
-                .onScrollGeometryChange(for: CGFloat.self) { -($0.contentOffset.y + $0.contentInsets.top) } action: { _, pull in
-                    runner.model.pulled(pull)
+                .onScrollGeometryChange(for: ScrollGeometrySample.self) {
+                    ScrollGeometrySample(offsetY: $0.contentOffset.y, insetTop: $0.contentInsets.top)
+                } action: { _, sample in
+                    let pull = runner.model.pulled(contentOffsetY: sample.offsetY, contentInsetTop: sample.insetTop)
                     runner.onPullObserved?(pull, runner.model.isTouching)
                 }
                 .onScrollPhaseChange { _, phase in

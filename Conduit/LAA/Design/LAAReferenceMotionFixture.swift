@@ -69,7 +69,7 @@ struct LAAReferenceMotionFixture: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     TimelineView(.periodic(from: .now, by: 0.5)) { _ in
-                        Text(verbatim: LAAStaffRefreshModel.trace.joined(separator: ">") + "|\(Int(LAAStaffRefreshModel.lowest))")
+                        Text(verbatim: LAAStaffRefreshDebug.trace.joined(separator: ">") + "|\(Int(LAAStaffRefreshDebug.lowest))")
                             .laaTextStyle(.note).accessibilityIdentifier("laa.reference.trace")
                     }
                 }
