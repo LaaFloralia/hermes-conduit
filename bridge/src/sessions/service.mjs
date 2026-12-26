@@ -467,6 +467,8 @@ export function createSessionService({
       presetSpec = (Array.isArray(registry?.orchestratorPresets) ? registry.orchestratorPresets : [])
         .find((item) => item?.id === autoRoute.preset) ?? null;
     }
+    // Reject forbidden effort on the resolved seat before reporting eligibility.
+    assertMaxEffortAllowed(offered.effort, offered.provider);
     if (workParent) {
       const manualPublic = isOwnerManualPick && !resumedFrom && !confidential && body.profile === PUBLIC_PRESET;
       const seat = automatic ? lookup(profile) : offered;
@@ -486,7 +488,6 @@ export function createSessionService({
     }
     // Dots is retired from Hortensia (owner, 2026-12-14); ChatGPT.app uses the dots-bridge directly.
     if (offered.provider === 'dots') throw badRequest('model_choice_invalid', 'Dots is not offered in Hortensia');
-    assertMaxEffortAllowed(offered.effort, offered.provider);
     const isDsh = offered.provider === 'dsh';
     const isRefuseless = offered.provider === 'dsh-refuseless' || offered.provider === 'pi-refuseless';
     const isColabLlm = offered.provider === 'pi-colab-llm';

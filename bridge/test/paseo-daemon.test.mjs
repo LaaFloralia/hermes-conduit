@@ -681,11 +681,20 @@ test('Persistent is opt in, participates in the request identity and rejects con
   const adapter = { origin: 'laa-bridge', async create(params) {
     calls.push(params); return { sessionId: 'agent-' + calls.length, requested: { ...current, profile: current.id } };
   } };
-  const service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }), adapter,
+  const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
+  const parentId = 'ses_00000000000000aa';
+  sessionStore.create({ record: {
+    id: parentId, requestId: 'req-parent', name: '親', nameSource: 'owner', source: 'paseo',
+    workspaceId: 'home', profile: 'neon-high', phase: 'awaiting_review',
+    requested: { profile: 'neon-high', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    observed: { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' },
+    delegate: { sessionId: 'parent-agent' }, createdAt: new Date().toISOString(),
+  } });
+  const service = createSessionService({ sessionStore, adapter,
     choices: () => ({ profiles, defaultProfile: current.id }), findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
   t.after(() => service.close());
   const launch = patch => service.createSession({ deviceId: 'dev_1', owner: true,
-    body: { requestId: 'req-astra', profile: current.id, prompt: 'hello', persistent: true, ...patch } });
+    body: { requestId: 'req-astra', parentId, profile: current.id, prompt: 'hello', persistent: true, ...patch } });
   for (const bad of [{ fast: true }, { effort: 'max' }, { profile: 'old-high' }, { persistent: 'true' }]) {
     await assert.rejects(launch(bad), error => error.status === 400 || ['persistent_unsupported','payload_invalid'].includes(error.code));
   }
@@ -1240,7 +1249,7 @@ test('non-paseo adapter force-sends on busy without delivery and retries immedia
     origin: 'laa-bridge',
     async create({ requestId, profile }) {
       calls.push({ op: 'create', requestId });
-      return { sessionId: 'agent-1', requested: { profile, provider: 'claude', model: 'claude-opus-5-5', effort: 'high' } };
+      return { sessionId: 'agent-1', requested: { profile, provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' } };
     },
     async status() {
       return {
@@ -1259,10 +1268,10 @@ test('non-paseo adapter force-sends on busy without delivery and retries immedia
       return { sent: true, interrupted: true };
     },
   };
-  const choices = () => ({ profiles: [{ id: 'opus-high', label: 'Opus', provider: 'claude', model: 'claude-opus-5-5', effort: 'high', fast: true }], switchProfiles: [], defaultProfile: 'opus-high', defaultMode: 'bypass' });
+  const choices = () => ({ profiles: [{ id: 'neon-high', label: 'Neon', provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }], switchProfiles: [], defaultProfile: 'neon-high', defaultMode: 'bypass' });
   const service = createSessionService({ sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }), adapter, choices, findWorkspace: async () => null, notify: async () => {}, outboxPollMs: 0 });
   t.after(() => service.close());
-  const { session } = await service.createSession({ deviceId: 'dev_1', body: { requestId: 'req-np', profile: 'opus-high', prompt: 'hello' } });
+  const { session } = await service.createSession({ deviceId: 'dev_1', body: { requestId: 'req-np', profile: 'neon-high', prompt: 'hello' } });
   // Race: preflight saw idle, adapter.send threw session_busy -> immediately invokes sendNow instead of parking in queue.
   const first = await service.sendMessage({ id: session.id, key: 'k-race', owner: true, body: { message: 'race follow-up' } });
   assert.equal(first.queued, false);

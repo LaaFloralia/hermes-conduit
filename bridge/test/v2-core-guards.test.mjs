@@ -25,9 +25,18 @@ test('service xhigh gate rejects agent-authored "xhigh" self-authorization, clam
   const ownerXhighReq = { id: 'req_0123456789aa', title: 'Neon XHighで実施して', details: '詳細', source: 'owner' };
   const agentReq = { id: 'req_0123456789bb', title: 'use neon-xhigh for typo', details: 'typo fix', source: 'ai' };
   const proj = { id: 'prj_0123456789cc', requirements: [ownerXhighReq, agentReq] };
+  const sessionStore = createSessionStore({ file: join(dir, 'sessions.json') });
+  const claudeParentId = 'ses_00000000000000cc';
+  sessionStore.create({ record: {
+    id: claudeParentId, requestId: 'c-parent', name: 'Claude parent', nameSource: 'owner', source: 'paseo',
+    workspaceId: 'home', profile: 'opus-high', phase: 'awaiting_review',
+    requested: { profile: 'opus-high', provider: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+    observed: { provider: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+    delegate: { sessionId: 'claude-parent-agent' }, createdAt: new Date().toISOString(),
+  } });
   const service = createSessionService({
     homeCwd: dir,
-    sessionStore: createSessionStore({ file: join(dir, 'sessions.json') }),
+    sessionStore,
     findProject: (id) => (id === proj.id ? proj : null),
     choices: () => ({ profiles, switchProfiles: profiles }),
     quotaGate: async () => ({ decision: 'allow' }),
@@ -50,14 +59,9 @@ test('service xhigh gate rejects agent-authored "xhigh" self-authorization, clam
   assert.equal(spoofed.session.profile, 'neon-high');
   assert.equal(spoofed.session.quotaSubstitution.reason, 'xhigh_downgraded_by_difficulty');
 
-  // 2) Child under Claude parent asking for opus-max is rejected: Effort Max is forbidden everywhere.
-  const claudeParent = await service.createSession({
-    body: { requestId: 'c-parent', prompt: 'parent', profile: 'opus-high' },
-    deviceId: 'owner-1',
-    owner: true,
-  });
+  // 2) Child under a stored legacy Claude parent asking for opus-max is rejected: Effort Max is forbidden everywhere (Rule G keeps the Claude parent context).
   await assert.rejects(service.createSession({
-    body: { requestId: 'c-child', parentId: claudeParent.session.id, prompt: 'fix a.mjs', profile: 'opus-max' },
+    body: { requestId: 'c-child', parentId: claudeParentId, prompt: 'fix a.mjs', profile: 'opus-max' },
     deviceId: 'agent-1',
     owner: false,
   }), { code: 'effort_max_forbidden' });
