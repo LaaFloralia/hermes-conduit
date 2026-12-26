@@ -30,6 +30,22 @@ async function rig(t, now = () => checked) {
   return { api, path: join(api.dir, 'supervisor-status.json') };
 }
 
+test('reviewer exposes audited improvement counts separately, never raw notes or malformed rollups', async (t) => {
+  const { api } = await rig(t);
+  const token = await api.token(['sessions:read']);
+  const snapshot = { candidateCount: 7, pendingCount: 1, knowledgeCount: 3, promotedCount: 2,
+    regressionPreventedCount: 1, latestRevision: 'a'.repeat(40), latestPromotedAt: new Date(checked).toISOString() };
+  const read = async (extra) => {
+    writeFileSync(join(api.dir, 'reviewer-status.json'), JSON.stringify({ schema: 'laa.reviewer-status.v1',
+      gate: 'ready', open: 2, deferred: 1, checkedAt: new Date(checked).toISOString(),
+      selfImprovement: { ...snapshot, note: secret, ...extra } }));
+    return (await api.request('/v1/sessions/reviewer', { token })).body.data.selfImprovement;
+  };
+  assert.deepEqual(await read({}), snapshot);
+  assert.equal(await read({ regressionPreventedCount: 7 }), null);
+  assert.equal(await read({ latestRevision: secret }), null);
+});
+
 test('Reviewer reports actual work, not just an idle supervisor or a successful CLI exit', async (t) => {
   let now = checked;
   const { api, path } = await rig(t, () => now);

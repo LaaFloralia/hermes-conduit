@@ -286,7 +286,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
             harness.appState.messages.map { $0.content },
             [
                 "Ship the release.",
-                "Resumed interrupted turn",
+                AppLocalization.string("Resumed interrupted turn"),
                 "Pull the logs before triage.",
                 "[Model has been changed to zai/GLM-5.3-Flash]",
                 "Shipping it now."
@@ -868,7 +868,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
             "No silent legacy fallback may run for unrelated history failures"
         )
         XCTAssertTrue(
-            harness.appState.errorMessage?.contains("Dashboard sign-in has expired.") == true,
+            harness.appState.errorMessage?.contains(AppLocalization.string("Dashboard sign-in has expired. Sign in again to continue.")) == true,
             "The surfaced error should name the actual history failure, got: \(harness.appState.errorMessage ?? "nil")"
         )
     }
@@ -950,7 +950,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
     /// transcript layer (see the oversized-history tests below).
     func testGenericOversizedBridgeErrorUsesNeutralCopy() {
         let error = DashboardTicketBridgeError.oversizedResponse(limit: DataURLLimits.maxJSONResponseBytes)
-        XCTAssertEqual(error.errorDescription, "This response is too large to load safely.")
+        XCTAssertEqual(error.errorDescription, AppLocalization.string("This response is too large to load safely."))
     }
 
     // MARK: - Bounded persisted-history pagination
@@ -1209,7 +1209,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
         XCTAssertEqual(
             messages.prefix(5).map { $0.content },
             [
-                "Resumed interrupted turn",
+                AppLocalization.string("Resumed interrupted turn"),
                 "Older ask.",
                 "[Model has been changed to zai/GLM-5.3-Flash]",
                 "Older human turn",
@@ -1341,7 +1341,7 @@ final class CompactResumeTranscriptTests: XCTestCase {
         )
         XCTAssertEqual(
             harness.appState.errorMessage,
-            "This response is too large to load safely.",
+            AppLocalization.string("This response is too large to load safely."),
             "A bounded page oversize must not claim the backend lacks pagination"
         )
     }
@@ -1392,17 +1392,11 @@ final class CompactResumeTranscriptTests: XCTestCase {
             [true],
             "No legacy full-transcript WebSocket retry may follow an oversized history response"
         )
-        #if LAA_BUILD
-        XCTAssertTrue(
-            harness.appState.errorMessage?.contains("Update LAA to enable paginated conversation history") == true,
-            "A legacy one-shot oversize should carry the compatibility copy, got: \(harness.appState.errorMessage ?? "nil")"
+        XCTAssertEqual(
+            harness.appState.errorMessage,
+            AppLocalization.string("This conversation is too large to load safely with this Hermes version. Update Hermes to enable paginated conversation history."),
+            "A legacy one-shot oversize should carry the full localized compatibility copy"
         )
-        #else
-        XCTAssertTrue(
-            harness.appState.errorMessage?.contains("Update Hermes to enable paginated conversation history") == true,
-            "A legacy one-shot oversize should carry the compatibility copy, got: \(harness.appState.errorMessage ?? "nil")"
-        )
-        #endif
     }
 
     /// Live resume over a paginated tail: the persisted newest page stays the
@@ -2622,7 +2616,8 @@ final class CompactResumeTranscriptTests: XCTestCase {
         XCTAssertTrue(query.contains("after_row_id=row-42"))
         XCTAssertTrue(query.contains("since_revision=rev-7"))
         XCTAssertTrue(query.contains("compaction_epoch=epoch-2"))
-        XCTAssertTrue(query.contains("order=latest"))
+        XCTAssertTrue(query.contains("order=oldest"))
+        XCTAssertFalse(query.contains("order=latest"))
         XCTAssertTrue(query.contains("include_compacted=true"))
         XCTAssertTrue(query.contains("inline_images=false"))
         XCTAssertTrue(query.contains("limit=40"))
@@ -2647,6 +2642,36 @@ final class CompactResumeTranscriptTests: XCTestCase {
         ))
         XCTAssertNil(PersistedTranscriptDelta.cursor(from: [:]))
         XCTAssertNil(PersistedTranscriptDelta.cursor(from: ["last_row_id": "   "]))
+    }
+
+    func testHermesNestedNumericCursorAndForwardContinuity() throws {
+        let initial = try XCTUnwrap(PersistedTranscriptDelta.cursor(from: ["transcript_cursor": [
+            "last_row_id": 42, "transcript_revision": "5:0:5:1", "compaction_epoch": 1,
+            "has_more": true, "next_cursor": "older"
+        ] as [String: Any]]))
+        XCTAssertTrue(initial.anchors("42.0"))
+        XCTAssertEqual(initial.nextCursor, "older")
+        XCTAssertTrue(initial.hasMore)
+        let query = PersistedTranscriptDelta.query(cursor: initial)
+        XCTAssertTrue(query.contains("after_row_id=42&"))
+        XCTAssertTrue(query.contains("since_revision=5%3A0%3A5%3A1"))
+        let page: [String: Any] = ["delta": true, "resync_required": false, "transcript_cursor": [
+            "last_row_id": 47, "transcript_revision": "7:0:7:1", "compaction_epoch": 1,
+            "has_more": false, "next_cursor": NSNull()
+        ] as [String: Any]]
+        guard case let .appended(_, next) = PersistedTranscriptDelta.outcome(payload: page, rows: [], cursor: initial)
+        else { return XCTFail("an append advances both row id and revision") }
+        XCTAssertEqual(next.lastRowID, "47")
+        XCTAssertEqual(next.revision, "7:0:7:1")
+        XCTAssertTrue(PersistedTranscriptDelta.validates([["id": 43], ["id": 47]], after: initial, through: next))
+        XCTAssertTrue(PersistedTranscriptDelta.validates([], after: next, through: next))
+        for invalid in [[42, 47], [47, 47], [46, 45, 47], [46], []] {
+            XCTAssertFalse(PersistedTranscriptDelta.validates(invalid.map { ["id": $0] }, after: initial, through: next))
+        }
+        var stale = page
+        stale["resync_required"] = true
+        XCTAssertEqual(PersistedTranscriptDelta.outcome(payload: stale, rows: [], cursor: initial), .resyncRequired)
+        XCTAssertNil(PersistedTranscriptDelta.cursor(from: ["transcript_cursor": ["last_row_id": true]]))
     }
 
     func testDeltaOutcomeAppendsRowsAndAdvancesCursor() {

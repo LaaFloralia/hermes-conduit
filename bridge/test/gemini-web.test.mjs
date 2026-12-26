@@ -106,18 +106,18 @@ test('Chat Projects routes are completely retired (404) while Gemini Web status 
     assert.equal(res.status, 404, `expected 404 for retired ${method} ${path}`);
   }
 
-  // Status shows ultra1 primary, ultra2 standby zero-consumption reserve, and autoFailover=false.
+  // Both meters visible. No replay of already submitted jobs.
   const st = await bridge.request('/v1/gemini-web/status', { token });
   assert.equal(st.status, 200);
   assert.equal(st.body.data.autoFailover, false);
   assert.equal(st.body.data.serializedQueue, true);
   assert.equal(st.body.data.activeAccount, 'ultra1');
-  assert.equal(st.body.data.ultra2Enabled, false);
+  assert.equal(st.body.data.ultra2Enabled, true);
   assert.equal(st.body.data.accounts.ultra1.role, 'primary_active');
   assert.equal(st.body.data.accounts.ultra1.budgetPct, 100);
-  assert.equal(st.body.data.accounts.ultra2.role, 'standby_zero_consumption_reserve');
-  assert.equal(st.body.data.accounts.ultra2.budgetPct, 0);
-  assert.equal(st.body.data.accounts.ultra2.locked, true);
+  assert.equal(st.body.data.accounts.ultra2.role, 'routines_and_session_delegation');
+  assert.equal(st.body.data.accounts.ultra2.budgetPct, 80);
+  assert.equal(st.body.data.accounts.ultra2.locked, false);
   assert.equal(st.body.data.accounts.ultra2.fiveHour.usedPercent, 2);
 
   // Async delegation routes to ultra1 primary and defaults omitted model to neon.
@@ -494,6 +494,18 @@ test('resolveActiveGeminiWebAccount defaults to ultra1 and only routes ultra2 wh
     accountRouting: { ultra2Enabled: true, batchAccount: 'ultra2' },
   }));
 
+  const automatic = join(dir, 'policy-automatic.json');
+  writeFileSync(automatic, JSON.stringify({ accountRouting: { ultra2Enabled: true, batchAccount: 'ultra1',
+    fallbackAccount: 'ultra2', routingMode: 'primary_then_fallback_on_fresh_confirmed_exhaustion' } }));
+  const env = { LAA_WEB_GEMINI_POLICY_FILE: automatic, LAA_ACCOUNT_PRIORITY_FILE: priorityFile };
+  const at = new Date('2026-12-26T09:00:00Z');
+  for (const [usedPercent, age, reset, expected] of [[99, 1, 2, 'ultra1'], [100, 1, 2, 'ultra2'],
+    [100, 4000, 2, 'ultra1'], [100, 1, -1, 'ultra1']]) {
+    writeFileSync(join(dir, 'usage.json'), JSON.stringify({ accounts: { ultra1: {
+      checkedAt: new Date(+at - age * 1000), fiveHour: { usedPercent, resetsAt: new Date(+at + reset * 1000) },
+    } } }));
+    assert.equal(resolveActiveGeminiWebAccount(env, at, dir), expected);
+  }
   // Policy disabled: ultra1 even when priority prefers ultra2.
   assert.equal(ultra2EnabledByPolicy({ LAA_WEB_GEMINI_POLICY_FILE: disabledPolicy }), false);
   assert.equal(resolveActiveGeminiWebAccount({ LAA_WEB_GEMINI_POLICY_FILE: disabledPolicy, LAA_ACCOUNT_PRIORITY_FILE: priorityFile }), 'ultra1');

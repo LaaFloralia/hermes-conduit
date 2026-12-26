@@ -129,6 +129,9 @@ test('manual, automatic, pinned, flow, retry and child admission are separate', 
 
 test('optional local registry agrees on all parent bindings and attached specialist routes', { skip: !process.env.LAA_TEST_WORK_MODELS }, () => {
   const registry = JSON.parse(readFileSync(process.env.LAA_TEST_WORK_MODELS, 'utf8'));
+  // Exercise the standing bindings regardless of wall time; the window tests
+  // exercise the overlay at its inclusive/exclusive timestamps.
+  if (registry.dispatch?.astraParentWindow) registry.dispatch.astraParentWindow.enabled = false;
   const opts = sessionOptionsFrom(registry);
   assert.deepEqual(opts.profiles.map(p => p.id).sort(), ['neon-high', 'neon-xhigh', 'carbon-high', small, 'preset-neon-ds1214',
     'preset-neon-astra-helium', 'preset-carbon-flagship', manual].sort());
